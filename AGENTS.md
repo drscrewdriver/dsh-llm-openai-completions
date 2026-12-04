@@ -145,3 +145,25 @@ them and picks per route:
 - `settings.get(ns)` does not exist on any supported host — reads go through
   `describe()` (`src/settings-read.ts`); writes through `settings.update(ns, patch)`
   with schema validation at the write site.
+
+## 5. Header injection seam (headerRules)
+
+Config field `headerRules` (volatile, default `[]`): per-`baseURLPrefix`
+header rules applied to every taken-over dispatch after the face auth headers,
+immediately before `fetch`.
+
+```ts
+{
+  baseURLPrefix: 'https://api.opencode.ai',          // non-empty prefix match (startsWith)
+  staticHeaders: { 'x-title': 'my-app' },            // merged first
+  dynamicHeaders: { 'x-opencode-session': 'sessionId' } // overwrite same-named static; only source is 'sessionId'
+}
+```
+
+Semantics (`src/adapter/headers.ts`, pure & unit-tested):
+- an empty prefix never matches; unmatched baseURLs get zero changes;
+- static headers merge first, dynamic headers overwrite same-named static ones;
+- a dynamic header is written only when `input.sessionId` exists (mirrors
+  pi-ai: no sessionId → no header); unknown dynamic sources are ignored.
+- Callers (bypass plugins) pass `sessionId` through `llm/stream`; the prefix
+  table lives only here — single source of truth.

@@ -26,6 +26,8 @@ import { maskUncarriableMedia, withExtraInputs } from './mask.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
 import type { ProviderResolver } from './config.ts'
+import { applyHeaderRules } from './headers.ts'
+import type { HeaderRule } from './headers.ts'
 import type { PromptSourceRegistry } from './prompt-source.ts'
 
 /**
@@ -37,6 +39,8 @@ import type { PromptSourceRegistry } from './prompt-source.ts'
 export interface AdapterPolicy {
   modalFallback: 'refuse' | 'mask'
   extraInputs: Record<string, string[]>
+  /** Per-baseURL-prefix header rules (static + dynamic sessionId), applied before fetch. */
+  headerRules: HeaderRule[]
 }
 
 /** Map an HTTP status to the harness failure code vocabulary. */
@@ -79,7 +83,7 @@ export class OpenAiCompletionsAdapter {
     private readonly resolveAttachments: () => AttachmentStoreLike | undefined,
     private readonly resolveApiKey: (options: GenerateOptions, apiKeyEnv: string | undefined) => Promise<string | undefined>,
     private readonly promptSources: PromptSourceRegistry,
-    private readonly resolvePolicy: () => AdapterPolicy = () => ({ modalFallback: 'refuse', extraInputs: {} }),
+    private readonly resolvePolicy: () => AdapterPolicy = () => ({ modalFallback: 'refuse', extraInputs: {}, headerRules: [] }),
   ) {}
 
   /**
@@ -223,11 +227,17 @@ export class OpenAiCompletionsAdapter {
         ? serializeResponses(options, capability, media)
         : await serializeRequest(options, capability, image, media)
 
+    // Header injection seam: per-baseURL-prefix static + dynamic (sessionId)
+    // rules applied after face auth headers, before the fetch — unmatched
+    // baseURLs get zero changes.
+    const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined
+    const finalHeaders = applyHeaderRules(headers, policy.headerRules, provider.baseURL, sessionId)
+
     let response: Response
     try {
       response = await fetch(endpoint, {
         method: 'POST',
-        headers,
+        headers: finalHeaders,
         body: JSON.stringify(body),
         signal: options.signal,
       })

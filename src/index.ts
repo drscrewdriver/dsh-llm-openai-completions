@@ -35,6 +35,8 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import { OpenAiCompletionsAdapter } from './adapter/adapter.ts'
 import type { AdapterPolicy } from './adapter/adapter.ts'
 import { providerResolverOf } from './adapter/config.ts'
+import { applyHeaderRules } from './adapter/headers.ts'
+import type { HeaderRule } from './adapter/headers.ts'
 import { PI_AI_NAMESPACE, takeoverRouteSet, type PiAiSection } from './adapter/identify.ts'
 import { PromptSourceRegistry } from './adapter/prompt-source.ts'
 import type { PromptSource, PromptSourceFace } from './adapter/prompt-source.ts'
@@ -69,6 +71,13 @@ export interface Config {
   extraInputs: Record<string, string[]> | Volatile<Record<string, string[]>>
   /** Expose the `read_video` tool (registers always; this gate applies per execution). */
   videoTool: boolean | Volatile<boolean>
+  /**
+   * Per-baseURL-prefix header rules for taken-over dispatches: static headers
+   * merged first, dynamic headers (currently only the `'sessionId'` source)
+   * overwrite same-named static ones when the value exists. Unmatched
+   * baseURLs get zero changes.
+   */
+  headerRules: HeaderRule[] | Volatile<HeaderRule[]>
 }
 
 /**
@@ -82,6 +91,11 @@ export const Config = z.object({
   modalFallback: z.union(['refuse', 'mask']).default('refuse').volatile(),
   extraInputs: z.dict(z.array(z.union(['video', 'audio', 'pdf']))).default({}).volatile(),
   videoTool: z.boolean().default(true).volatile(),
+  headerRules: z.array(z.object({
+    baseURLPrefix: z.string(),
+    dynamicHeaders: z.dict(z.string()).default({}),
+    staticHeaders: z.dict(z.string()).default({}),
+  })).default([]).volatile(),
 })
 
 /** Settings defaults, kept in lockstep with the schema defaults above. */
@@ -91,6 +105,7 @@ export const DEFAULT_CONFIG: Config = {
   modalFallback: 'refuse',
   extraInputs: {},
   videoTool: true,
+  headerRules: [],
 }
 
 /** Settings namespace owned by this plugin. */
@@ -187,6 +202,7 @@ interface ResolvedConfig {
   modalFallback: 'refuse' | 'mask'
   extraInputs: Record<string, string[]>
   videoTool: boolean
+  headerRules: HeaderRule[]
 }
 
   const current = (): ResolvedConfig => {
@@ -197,6 +213,7 @@ interface ResolvedConfig {
       modalFallback: readLive<'refuse' | 'mask'>(base.modalFallback, 'refuse'),
       extraInputs: readLive<Record<string, string[]>>(base.extraInputs, {}),
       videoTool: readLive<boolean>(base.videoTool, true),
+      headerRules: readLive<HeaderRule[]>(base.headerRules, []),
     }
   }
 
@@ -213,7 +230,7 @@ interface ResolvedConfig {
     // Live policy knobs (mask fallback + extra modalities), re-read per stream.
     (): AdapterPolicy => {
       const cfg = current()
-      return { modalFallback: cfg.modalFallback, extraInputs: cfg.extraInputs }
+      return { modalFallback: cfg.modalFallback, extraInputs: cfg.extraInputs, headerRules: cfg.headerRules }
     },
   )
 

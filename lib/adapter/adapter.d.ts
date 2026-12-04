@@ -16,6 +16,7 @@
  */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm';
 import type { ProviderResolver } from './config.ts';
+import type { HeaderRule } from './headers.ts';
 import type { PromptSourceRegistry } from './prompt-source.ts';
 /**
  * Live policy knobs resolved per stream (volatile settings): the emergency
@@ -26,6 +27,8 @@ import type { PromptSourceRegistry } from './prompt-source.ts';
 export interface AdapterPolicy {
     modalFallback: 'refuse' | 'mask';
     extraInputs: Record<string, string[]>;
+    /** Per-baseURL-prefix header rules (static + dynamic sessionId), applied before fetch. */
+    headerRules: HeaderRule[];
 }
 /** Minimal attachment-store face for resolving durable media bytes at runtime. */
 export interface AttachmentStoreLike {

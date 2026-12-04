@@ -27,6 +27,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Volatile } from '@deepseek-ai/cosmokit';
 import z from '@deepseek-ai/schemastery';
+import type { HeaderRule } from './adapter/headers.ts';
 import { PI_AI_NAMESPACE } from './adapter/identify.ts';
 export { type PromptSource, type PromptSourceFace } from './adapter/prompt-source.ts';
 /** The settings namespace of the pi-ai data plane (re-exported for consumers). */
@@ -54,6 +55,13 @@ export interface Config {
     extraInputs: Record<string, string[]> | Volatile<Record<string, string[]>>;
     /** Expose the `read_video` tool (registers always; this gate applies per execution). */
     videoTool: boolean | Volatile<boolean>;
+    /**
+     * Per-baseURL-prefix header rules for taken-over dispatches: static headers
+     * merged first, dynamic headers (currently only the `'sessionId'` source)
+     * overwrite same-named static ones when the value exists. Unmatched
+     * baseURLs get zero changes.
+     */
+    headerRules: HeaderRule[] | Volatile<HeaderRule[]>;
 }
 /**
  * Composition-entry schema. Every field is `.volatile()`: DSH 0.1.7+ hands
@@ -66,12 +74,30 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     modalFallback: z<"refuse" | "mask", "refuse" | "mask", "volatile-defined">;
     extraInputs: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
+    headerRules: z<NoInfer<({
+        baseURLPrefix?: string | null | undefined;
+        dynamicHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
+        staticHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
+    } & import("@deepseek-ai/cosmokit").Dict)[]>, NoInfer<Schemastery.ObjectT<NoInfer<{
+        baseURLPrefix: z<string, string, "plain">;
+        dynamicHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
+        staticHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
+    }>>[]>, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     enabled: z<boolean, boolean, "volatile-defined">;
     providers: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     modalFallback: z<"refuse" | "mask", "refuse" | "mask", "volatile-defined">;
     extraInputs: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
+    headerRules: z<NoInfer<({
+        baseURLPrefix?: string | null | undefined;
+        dynamicHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
+        staticHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
+    } & import("@deepseek-ai/cosmokit").Dict)[]>, NoInfer<Schemastery.ObjectT<NoInfer<{
+        baseURLPrefix: z<string, string, "plain">;
+        dynamicHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
+        staticHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
+    }>>[]>, "volatile-defined">;
 }>>, "plain">;
 /** Settings defaults, kept in lockstep with the schema defaults above. */
 export declare const DEFAULT_CONFIG: Config;
