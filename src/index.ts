@@ -258,11 +258,16 @@ interface ResolvedConfig {
   ) => void
   on('llm/stream', async function* (options, next) {
     const cfg = current()
-    const routes = takeoverRouteSet(cfg.enabled, cfg.providers)
-    const takeOver = routes !== null && routes.has(String(options.provider))
+    const piAi = readSection<PiAiSection>(ctx, PI_AI_NAMESPACE)?.value
+    // The judgment itself filters unservable routes (no provider-level
+    // baseURL — pi-ai builtin catalog providers like opencode-go), so every
+    // consumer reads one and the same effectively-taken-over set.
+    const routes = takeoverRouteSet(cfg.enabled, cfg.providers, piAi)
+    const route = String(options.provider)
+    const takeOver = routes !== null && routes.has(route)
     ctx.logger?.debug?.(
       '[llm-openai-completions] stream provider=%s model=%s effort=%s enabled=%s routes=%j takeOver=%s',
-      String(options.provider), String(options.model), String(options.reasoningEffort),
+      route, String(options.model), String(options.reasoningEffort),
       cfg.enabled, routes !== null ? [...routes] : [], takeOver,
     )
     if (takeOver) {
@@ -285,9 +290,9 @@ interface ResolvedConfig {
     // construction, since dispatch only rewrites prompts on taken-over routes.
     listHostedModels(): Array<{ provider: string; id: string; name?: string }> {
       const cfg = current()
-      const routes = takeoverRouteSet(cfg.enabled, cfg.providers)
+      const piAi = readSection<PiAiSection>(ctx, PI_AI_NAMESPACE)?.value
+      const routes = takeoverRouteSet(cfg.enabled, cfg.providers, piAi)
       if (routes === null) return []
-      const piAi = readSection<{ providers?: Record<string, { models?: Array<Record<string, unknown>> }> }>(ctx, PI_AI_NAMESPACE)?.value
       const hosted: Array<{ provider: string; id: string; name?: string }> = []
       for (const [provider, profile] of Object.entries(piAi?.providers ?? {})) {
         if (!routes.has(provider) || !Array.isArray(profile.models)) continue

@@ -41,3 +41,15 @@
 - thinking_budget：暂不做（用户要求）
 - resolveModel：保留 pi-ai 的（efforts 元数据已正确）；插件只替换 stream
 - SSE：手写简化解析（data: 行 + 空行 + [DONE]），避免新增依赖
+
+## Bugfix：opencode-go 被错误抢占（NO_ADAPTER）— 已修复 2026-12
+- **现象**：本轮运行报 `provider "opencode-go" is not configured for the openai-completions adapter`（adapter.ts:154 抛 NO_ADAPTER）。
+- **硬证据（源码钉死）**：
+  - `providerResolverOf`（src/adapter/config.ts:67-70）要求 provider 级 `baseURL`，否则返回 undefined；`adapter.stream`（adapter.ts:151-157）解析不到即抛 NO_ADAPTER。
+  - dispatch（src/index.ts 原 261-271）只判断 `providers` 列表是否含该 route，命中即抢占并 `return`，pi-ai 永不参与。
+  - `opencode`/`opencode-go` 是 pi-ai 内置 catalog provider：provider-data.generated.ts:35-36 只有 `env`，无 `defaultBaseURL`；宿主 catalog.spec.ts:605-611 实测 `piProvider.baseUrl` 为 undefined、地址落在每个 model 上。
+  - ⇒ 一旦 opencode-go 被列进 takeover providers，本适配器必抢占、必解析失败、必抛错，掐断 pi-ai 原生可服务的请求。
+- **修复**：dispatch 加可服务性守卫——新增纯谓词 `isTransportServable(profile)`（src/adapter/identify.ts），仅在 profile 有 provider 级 baseURL 时为真；listener 判定改为 `takeOver = listed && servable`，不可服务的 route（含所有 catalog provider）一律 `yield* next()` 放行给 pi-ai。真正改指向自定义端点的 route（baseURL 存在）仍照旧抢占。
+- **回归测试**：tests/identify.spec.ts 加 isTransportServable 用例；tests/dispatch.spec.ts 新增 dispatch 级集成测试（mock adapter 验证 opencode-go 走 next、自定义网关走 transport）。
+- **验证（全绿）**：`npx tsc -b` exit 0；`npx vitest run` 14 files/134 tests passed；`npm run build` exit 0；`grep isTransportServable lib/` 命中 index.js/identify.js/.d.ts。**破坏自证**：临时把 `listed && servable` 改回 `listed`，dispatch.spec 立即变红（opencode-go 被抢到 TRANSPORT），还原后全绿——证明测试确实锁住该 bug。
+- **未做**：未提交（保持工作树改动待用户决定）、未发版、未重启宿主；改动在 lib/ 产物，需宿主重载插件才在运行时生效。
