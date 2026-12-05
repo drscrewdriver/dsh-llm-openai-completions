@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.13
+
+- **headerRules 现在对 pi-ai 原生路由也生效**（opencode-go 修复）：新增
+  `llm-pi-ai/request-headers` waterfall 监听，在 **每一条** pi-ai 推理调用上按同一张
+  `headerRules` 表注入头（此前只在被 take-over 的 dispatch 里生效）。
+  根因：`opencode` / `opencode-go` 是 pi-ai BUILTIN catalog provider，endpoint 声明在
+  **每个 catalog model** 的 `baseUrl` 上（`https://opencode.ai/inference/go`），
+  provider profile 里没有 `baseURL`，于是 `isTransportServable()` 为 false、
+  路由永不 take-over、in-adapter 的 header 规则表对它们成了死配置——
+  而 OpenCode 恰恰要求每次调用带 `x-opencode-session` 路由头。
+- **规则形状扩展**：`headerRules[]` 新增 `providers?: string[]`（按路由 id 匹配）。
+  catalog 路由的 endpoint 由厂商控制（`opencode.ai/...`），写死前缀会在厂商改路径时
+  静默失效；按路由 id 命名则结构稳定。`baseURLPrefix` 仍是独立的匹配臂，
+  二者命中其一即应用；两臂都空/不匹配则零改动。
+- 语义不变：静态头先合并、动态头覆盖同名静态头、无值不写头、不匹配不改动、
+  不修改输入对象。空规则表时监听器是纯 passthrough（且返回原 `Headers` 实例）。
+- 测试：新增 `tests/pi-headers.spec.ts`（6 例，锁 route-id 匹配 / 前缀匹配 /
+  同实例返回 / 无 sessionId 不写头）；全套 142/142 绿。
+
 ## 0.4.10
 
 - **i18n**：新增葡萄牙语（pt-BR）locale——`locale/` 十语元数据文件（既有 zh/en/ja/ko/fr/de/it/ru/es + 新增 pt）、`package.json` files/exports 接入 `./locale/*.json`、`README.pt.md`/`INSTALL.pt.md` 镜像与全部 README/INSTALL 双向导航链接；`dsh.plugin.json` description 补 `pt` 键。

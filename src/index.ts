@@ -37,6 +37,8 @@ import type { AdapterPolicy } from './adapter/adapter.ts'
 import { providerResolverOf } from './adapter/config.ts'
 import { applyHeaderRules } from './adapter/headers.ts'
 import type { HeaderRule } from './adapter/headers.ts'
+import { applyHeaderRulesToHeaders } from './adapter/pi-headers.ts'
+import type { PiRequestHeaderContext } from './adapter/pi-headers.ts'
 import { PI_AI_NAMESPACE, takeoverRouteSet, type PiAiSection } from './adapter/identify.ts'
 import { PromptSourceRegistry } from './adapter/prompt-source.ts'
 import type { PromptSource, PromptSourceFace } from './adapter/prompt-source.ts'
@@ -72,10 +74,18 @@ export interface Config {
   /** Expose the `read_video` tool (registers always; this gate applies per execution). */
   videoTool: boolean | Volatile<boolean>
   /**
-   * Per-baseURL-prefix header rules for taken-over dispatches: static headers
-   * merged first, dynamic headers (currently only the `'sessionId'` source)
-   * overwrite same-named static ones when the value exists. Unmatched
-   * baseURLs get zero changes.
+   * Header rules applied to EVERY pi-ai inference call, taken over or not:
+   * a rule matches by route id (`providers`) or by `baseURLPrefix`; static
+   * headers merge first, dynamic headers (currently only the `'sessionId'`
+   * source) overwrite same-named static ones when the value exists. Unmatched
+   * requests get zero changes.
+   *
+   * Two consumers read this one table: the in-adapter path (taken-over routes,
+   * `applyHeaderRules` before `fetch`) and the `llm-pi-ai/request-headers`
+   * waterfall (every route pi-ai serves itself). The second arm is what makes
+   * this config meaningful for pi-ai BUILTIN catalog routes such as
+   * `opencode` / `opencode-go`, whose endpoint lives on each catalog model and
+   * which are therefore never taken over.
    */
   headerRules: HeaderRule[] | Volatile<HeaderRule[]>
 }
@@ -92,7 +102,8 @@ export const Config = z.object({
   extraInputs: z.dict(z.array(z.union(['video', 'audio', 'pdf']))).default({}).volatile(),
   videoTool: z.boolean().default(true).volatile(),
   headerRules: z.array(z.object({
-    baseURLPrefix: z.string(),
+    providers: z.array(z.string()).default([]),
+    baseURLPrefix: z.string().default(''),
     dynamicHeaders: z.dict(z.string()).default({}),
     staticHeaders: z.dict(z.string()).default({}),
   })).default([]).volatile(),
@@ -311,4 +322,36 @@ interface ResolvedConfig {
   })
 
   ctx.logger?.info?.('[llm-openai-completions] short-circuit listener registered (prepend+global); switch is %s', String(current().enabled))
+
+  // Header rules on the ROUTES THIS PLUGIN DOES NOT SERVE.
+  //
+  // The dispatch above only reaches taken-over routes, so a route pi-ai keeps
+  // serving itself never saw `headerRules` — and pi-ai BUILTIN catalog routes
+  // (`opencode` / `opencode-go`) can never be taken over: their endpoint is
+  // declared on each catalog MODEL, so the profile has no provider-level
+  // `baseURL` and `isTransportServable()` is false by construction. OpenCode
+  // requires a per-conversation `x-opencode-session` header on every call, so
+  // without this listener the one route that most needs the seam is the one
+  // route the seam cannot reach.
+  //
+  // `llm-pi-ai/request-headers` is a host waterfall that runs for EVERY pi-ai
+  // inference call with the RESOLVED model endpoint, whoever owns the route.
+  // Rules apply identically here (same table, same evaluator), and an empty
+  // table makes this listener a pure passthrough.
+  if (typeof on === 'function') {
+    // `on` is typed above for the two-argument llm/stream waterfall; this host
+    // waterfall is three-argument (request, headers, next), so it needs its own
+    // signature view of the same registration entry.
+    const onWaterfall = ctx.on as unknown as (
+      event: string,
+      handler: (request: PiRequestHeaderContext, headers: Headers, next: () => Headers) => Headers,
+      options?: { global?: boolean },
+    ) => (() => void) | undefined
+    onWaterfall('llm-pi-ai/request-headers', (request, headers, next) => {
+      const base = next()
+      const rules = current().headerRules
+      if (!Array.isArray(rules) || rules.length === 0) return base
+      return applyHeaderRulesToHeaders(base, rules, request ?? {})
+    }, { global: true })
+  }
 }

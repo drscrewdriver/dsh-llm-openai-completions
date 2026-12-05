@@ -148,22 +148,40 @@ them and picks per route:
 
 ## 5. Header injection seam (headerRules)
 
-Config field `headerRules` (volatile, default `[]`): per-`baseURLPrefix`
-header rules applied to every taken-over dispatch after the face auth headers,
-immediately before `fetch`.
+Config field `headerRules` (volatile, default `[]`): header rules applied on
+**two** paths from one table — inside this transport's own dispatch for
+taken-over routes (after the face auth headers, immediately before `fetch`),
+and on the `llm-pi-ai/request-headers` waterfall for **every** pi-ai inference
+call, including routes this plugin does not serve.
 
 ```ts
 {
-  baseURLPrefix: 'https://api.opencode.ai',          // non-empty prefix match (startsWith)
+  providers: ['opencode-go'],                        // route-id arm (see below)
+  baseURLPrefix: 'https://api.opencode.ai',          // prefix arm (startsWith)
   staticHeaders: { 'x-title': 'my-app' },            // merged first
   dynamicHeaders: { 'x-opencode-session': 'sessionId' } // overwrite same-named static; only source is 'sessionId'
 }
 ```
 
+A rule matches when EITHER arm matches: the request's route id is listed in
+`providers`, or `baseURL.startsWith(baseURLPrefix)` (an empty prefix never
+matches). The route-id arm exists because pi-ai BUILTIN catalog providers
+(`opencode` / `opencode-go`) declare their endpoint on each catalog MODEL
+(`model.baseUrl`), so the profile has no provider-level `baseURL`,
+`isTransportServable()` is false, and those routes are never taken over — the
+in-dispatch arm alone is dead config for exactly the routes that need
+`x-opencode-session` most. The vendor owns those endpoints (`opencode.ai/...`),
+so a hardcoded prefix would silently stop matching if the path moves; naming
+the route is stable by construction.
+
 Semantics (`src/adapter/headers.ts`, pure & unit-tested):
-- an empty prefix never matches; unmatched baseURLs get zero changes;
+- an empty prefix never matches and an empty/absent `providers` list names
+  nothing; unmatched requests get zero changes;
 - static headers merge first, dynamic headers overwrite same-named static ones;
 - a dynamic header is written only when `input.sessionId` exists (mirrors
-  pi-ai: no sessionId → no header); unknown dynamic sources are ignored.
-- Callers (bypass plugins) pass `sessionId` through `llm/stream`; the prefix
+  pi-ai: no sessionId → no header); unknown dynamic sources are ignored;
+- the input headers object is never mutated; the waterfall listener returns the
+  original `Headers` instance when nothing matched (zero-rule = passthrough).
+- Callers (bypass plugins) pass `sessionId` through `llm/stream`; the rule
   table lives only here — single source of truth.
+

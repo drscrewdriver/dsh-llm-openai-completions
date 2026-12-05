@@ -56,10 +56,18 @@ export interface Config {
     /** Expose the `read_video` tool (registers always; this gate applies per execution). */
     videoTool: boolean | Volatile<boolean>;
     /**
-     * Per-baseURL-prefix header rules for taken-over dispatches: static headers
-     * merged first, dynamic headers (currently only the `'sessionId'` source)
-     * overwrite same-named static ones when the value exists. Unmatched
-     * baseURLs get zero changes.
+     * Header rules applied to EVERY pi-ai inference call, taken over or not:
+     * a rule matches by route id (`providers`) or by `baseURLPrefix`; static
+     * headers merge first, dynamic headers (currently only the `'sessionId'`
+     * source) overwrite same-named static ones when the value exists. Unmatched
+     * requests get zero changes.
+     *
+     * Two consumers read this one table: the in-adapter path (taken-over routes,
+     * `applyHeaderRules` before `fetch`) and the `llm-pi-ai/request-headers`
+     * waterfall (every route pi-ai serves itself). The second arm is what makes
+     * this config meaningful for pi-ai BUILTIN catalog routes such as
+     * `opencode` / `opencode-go`, whose endpoint lives on each catalog model and
+     * which are therefore never taken over.
      */
     headerRules: HeaderRule[] | Volatile<HeaderRule[]>;
 }
@@ -75,11 +83,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     extraInputs: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
     headerRules: z<NoInfer<({
+        providers?: string[] | null | undefined;
         baseURLPrefix?: string | null | undefined;
         dynamicHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
         staticHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
     } & import("@deepseek-ai/cosmokit").Dict)[]>, NoInfer<Schemastery.ObjectT<NoInfer<{
-        baseURLPrefix: z<string, string, "plain">;
+        providers: z<string[], string[], "defined">;
+        baseURLPrefix: z<string, string, "defined">;
         dynamicHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
         staticHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
     }>>[]>, "volatile-defined">;
@@ -90,11 +100,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     extraInputs: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
     headerRules: z<NoInfer<({
+        providers?: string[] | null | undefined;
         baseURLPrefix?: string | null | undefined;
         dynamicHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
         staticHeaders?: import("@deepseek-ai/cosmokit").Dict<string, string> | null | undefined;
     } & import("@deepseek-ai/cosmokit").Dict)[]>, NoInfer<Schemastery.ObjectT<NoInfer<{
-        baseURLPrefix: z<string, string, "plain">;
+        providers: z<string[], string[], "defined">;
+        baseURLPrefix: z<string, string, "defined">;
         dynamicHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
         staticHeaders: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
     }>>[]>, "volatile-defined">;
