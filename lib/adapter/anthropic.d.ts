@@ -38,6 +38,8 @@ export interface AnthropicRequest {
     };
     system?: string;
     temperature?: number;
+    top_p?: number;
+    top_k?: number;
     stop_sequences?: string[];
     tools?: Array<{
         name: string;
@@ -52,7 +54,7 @@ export interface AnthropicRequest {
  * @param media - pre-collected media blobs keyed by attachment id.
  * @returns the wire body plus the endpoint path segment.
  */
-export declare function serializeAnthropic(options: GenerateOptions, capability: ModelCapability, media: MediaMap): AnthropicRequest;
+export declare function serializeAnthropic(options: GenerateOptions, capability: ModelCapability, media: MediaMap, sampling?: Record<string, number>): AnthropicRequest;
 /**
  * Consume anthropic SSE payloads and yield StreamChunks. Block lifecycle:
  * `content_block_start` opens text/thinking/tool_use blocks,

@@ -50,6 +50,8 @@ export interface AnthropicRequest {
   thinking: { type: 'enabled' | 'disabled' }
   system?: string
   temperature?: number
+  top_p?: number
+  top_k?: number
   stop_sequences?: string[]
   tools?: Array<{ name: string; description: string; input_schema: unknown }>
 }
@@ -117,6 +119,7 @@ export function serializeAnthropic(
   options: GenerateOptions,
   capability: ModelCapability,
   media: MediaMap,
+  sampling: Record<string, number> = {},
 ): AnthropicRequest {
   const raw = options.messages as readonly WireableMessage[]
   const system = systemText(options, raw)
@@ -221,6 +224,10 @@ export function serializeAnthropic(
     thinking: { type: thinkingDisabled ? 'disabled' : 'enabled' },
     ...(system !== undefined ? { system } : {}),
     ...options.temperature !== undefined ? { temperature: options.temperature } : {},
+    // Configured sampling (already face-filtered: the Messages API defines no
+    // `min_p`, so upstream drops it and it must never be spread blindly).
+    ...sampling.top_p !== undefined ? { top_p: sampling.top_p } : {},
+    ...sampling.top_k !== undefined ? { top_k: sampling.top_k } : {},
     ...options.stop !== undefined && options.stop.length > 0 ? { stop_sequences: options.stop } : {},
     ...tools !== undefined && tools.length > 0 ? { tools } : {},
   }

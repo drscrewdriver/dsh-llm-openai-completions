@@ -35,6 +35,9 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import { OpenAiCompletionsAdapter } from './adapter/adapter.ts'
 import type { AdapterPolicy } from './adapter/adapter.ts'
 import { providerResolverOf } from './adapter/config.ts'
+import { faceOf } from './adapter/face.ts'
+import type { SamplingConfig } from './adapter/sampling.ts'
+import { droppedSamplingKeys, resolveSampling, samplingFields } from './adapter/sampling.ts'
 import { applyHeaderRules } from './adapter/headers.ts'
 import type { HeaderRule } from './adapter/headers.ts'
 import { applyHeaderRulesToHeaders } from './adapter/pi-headers.ts'
@@ -71,6 +74,19 @@ export interface Config {
    * `{ "xiaomi/mimo-v2.6-flash": ["video", "audio"] }`.
    */
   extraInputs: Record<string, string[]> | Volatile<Record<string, string[]>>
+  /**
+   * Per-route sampling overrides for taken-over dispatches, keyed by
+   * `provider/model` then `provider` (the `extraInputs` shape). `temperature`
+   * is injected only when the caller left it undefined — the host loop never
+   * sets one, so a custom gateway would otherwise fall back to its own
+   * default (vLLM's 1.0), which some quantized kernels sample
+   * catastrophically from. `topP` / `topK` / `minP` have no host field, so
+   * they apply whenever configured. `0` is a legal value for all four.
+   * `topK` is not sent on the `openai-responses` face and `minP` only on the
+   * `openai-completions` face (the other APIs do not define them).
+   * Example: `{ "local-35/Qwen4-35B-A3B": { temperature: 0, topP: 0.95, topK: 20 } }`.
+   */
+  sampling: Record<string, SamplingConfig> | Volatile<Record<string, SamplingConfig>>
   /** Expose the `read_video` tool (registers always; this gate applies per execution). */
   videoTool: boolean | Volatile<boolean>
   /**
@@ -100,6 +116,12 @@ export const Config = z.object({
   providers: z.array(z.string()).default([]).volatile(),
   modalFallback: z.union(['refuse', 'mask']).default('refuse').volatile(),
   extraInputs: z.dict(z.array(z.union(['video', 'audio', 'pdf']))).default({}).volatile(),
+  sampling: z.dict(z.object({
+    temperature: z.number().min(0).max(2),
+    topP: z.number().min(0).max(1),
+    topK: z.number().min(0).max(1000),
+    minP: z.number().min(0).max(1),
+  })).default({}).volatile(),
   videoTool: z.boolean().default(true).volatile(),
   headerRules: z.array(z.object({
     providers: z.array(z.string()).default([]),
@@ -115,6 +137,7 @@ export const DEFAULT_CONFIG: Config = {
   providers: [],
   modalFallback: 'refuse',
   extraInputs: {},
+  sampling: {},
   videoTool: true,
   headerRules: [],
 }
@@ -212,6 +235,7 @@ interface ResolvedConfig {
   providers: string[]
   modalFallback: 'refuse' | 'mask'
   extraInputs: Record<string, string[]>
+  sampling: Record<string, SamplingConfig>
   videoTool: boolean
   headerRules: HeaderRule[]
 }
@@ -223,6 +247,7 @@ interface ResolvedConfig {
       providers: readLive(base.providers, []),
       modalFallback: readLive<'refuse' | 'mask'>(base.modalFallback, 'refuse'),
       extraInputs: readLive<Record<string, string[]>>(base.extraInputs, {}),
+      sampling: readLive<Record<string, SamplingConfig>>(base.sampling, {}),
       videoTool: readLive<boolean>(base.videoTool, true),
       headerRules: readLive<HeaderRule[]>(base.headerRules, []),
     }
@@ -241,7 +266,7 @@ interface ResolvedConfig {
     // Live policy knobs (mask fallback + extra modalities), re-read per stream.
     (): AdapterPolicy => {
       const cfg = current()
-      return { modalFallback: cfg.modalFallback, extraInputs: cfg.extraInputs, headerRules: cfg.headerRules }
+      return { modalFallback: cfg.modalFallback, extraInputs: cfg.extraInputs, headerRules: cfg.headerRules, sampling: cfg.sampling }
     },
   )
 
@@ -280,6 +305,18 @@ interface ResolvedConfig {
       '[llm-openai-completions] stream provider=%s model=%s effort=%s enabled=%s routes=%j takeOver=%s',
       route, String(options.model), String(options.reasoningEffort),
       cfg.enabled, routes !== null ? [...routes] : [], takeOver,
+    )
+    // Sampling reconciliation line: logged even for an unconfigured route
+    // (`resolved={}`) so "configured but never applied" is answerable, and
+    // `dropped` names the knobs the route's face cannot carry (e.g. `top_k`
+    // and `min_p` on the Responses face).
+    const resolvedSampling = resolveSampling(cfg.sampling, route, String(options.model))
+    const routeFace = faceOf(piAi?.providers?.[route])
+    ctx.logger?.debug?.(
+      '[llm-openai-completions] sampling resolved=%j face=%s keys=%j dropped=%j',
+      resolvedSampling ?? {}, routeFace,
+      Object.keys(samplingFields(resolvedSampling, routeFace)),
+      droppedSamplingKeys(resolvedSampling, routeFace),
     )
     if (takeOver) {
       yield* adapter.stream(options)

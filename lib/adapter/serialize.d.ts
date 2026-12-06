@@ -152,6 +152,12 @@ export interface WireRequest {
     reasoning_effort?: string;
     tools?: WireTool[];
     temperature?: number;
+    /** vLLM extension (not OpenAI-standard); sent when configured. */
+    top_p?: number;
+    /** vLLM extension; sent when configured. */
+    top_k?: number;
+    /** vLLM extension; sent when configured. */
+    min_p?: number;
     max_tokens?: number;
     stop?: string[];
 }
@@ -196,6 +202,8 @@ export declare function serializeMessages(messages: readonly WireableMessage[], 
  * @param image - the attachment-aware image source; only honored when the
  *   model is vision-capable (non-vision models keep rejecting images loudly).
  * @param media - pre-collected media blobs keyed by attachment id.
+ * @param sampling - wire sampling fields from the route's configured
+ *   overrides (already face-filtered); defaults to none.
  * @returns the chat-completions request body.
  */
-export declare function serializeRequest(options: GenerateOptions, capability: ModelCapability, image: ImageSource | undefined, media?: MediaMap): Promise<WireRequest>;
+export declare function serializeRequest(options: GenerateOptions, capability: ModelCapability, image: ImageSource | undefined, media?: MediaMap, sampling?: Record<string, number>): Promise<WireRequest>;

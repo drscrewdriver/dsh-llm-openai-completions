@@ -35,7 +35,7 @@ describe('llm/stream dispatch — servability guard', () => {
       // pi-ai builtin catalog: endpoint lives on each MODEL, none at provider level.
       { ns: 'llm-pi-ai', value: { providers: { 'opencode-go': { models: [{ id: 'deepseek-v4.1-flash' }] } } }, revision: 1 },
     ], (fn) => { handler = fn as StreamHandler })
-    apply(ctx, { enabled: true, providers: ['opencode-go'], modalFallback: 'refuse', extraInputs: {}, videoTool: false, headerRules: [] })
+    apply(ctx, { enabled: true, providers: ['opencode-go'], modalFallback: 'refuse', extraInputs: {}, sampling: {}, videoTool: false, headerRules: [] })
 
     const next = vi.fn(async function* () { yield 'PI_AI' })
     const chunks: string[] = []
@@ -59,7 +59,7 @@ describe('llm/stream dispatch — servability guard', () => {
       { ns: 'llm-openai-completions', value: { enabled: true, providers: ['custom'] }, revision: 1 },
       { ns: 'llm-pi-ai', value: { providers: { custom: { api: 'openai-completions', baseURL: 'http://192.168.100.242:8200/v1', models: [{ id: 'm' }] } } }, revision: 1 },
     ], (fn) => { handler = fn as StreamHandler })
-    apply(ctx, { enabled: true, providers: ['custom'], modalFallback: 'refuse', extraInputs: {}, videoTool: false, headerRules: [] })
+    apply(ctx, { enabled: true, providers: ['custom'], modalFallback: 'refuse', extraInputs: {}, sampling: {}, videoTool: false, headerRules: [] })
 
     const next = vi.fn(async function* () { yield 'PI_AI' })
     const chunks: string[] = []

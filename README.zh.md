@@ -82,6 +82,59 @@ llm-pi-ai:
             thinkingFormat: qwen        # 只发 enable_thinking，不发 reasoning_effort
 ```
 
+## 采样参数（按路由钉值）
+
+宿主的对话主循环**从不设** `temperature`，所以自定义网关会走自己的默认值——vLLM 是
+`1.0`。部分量化 kernel 在这条路径上会采崩（实测某 NVFP4 + 投机解码的 vLLM 端点：
+`temperature >= 0.15` 输出坍缩，`0` 正常）。`sampling` 表为**被接管的路由**钉一组采样值：
+
+```yaml
+llm-openai-completions:
+  sampling:
+    local-35/Qwen4-35B-A3B:      # 精确的 provider/model 键
+      temperature: 0
+      topP: 0.95
+      topK: 20
+      minP: 0.05
+    local-35:                    # provider 级兜底（精确键优先）
+      temperature: 0
+```
+
+语义：
+
+- 键形状为 `provider/model` → `provider` 兜底，与 `extraInputs` 完全一致。
+- `temperature` **只在调用方没给值时补**。调用方显式传了就尊重它（`0` 也算显式给值）；
+  没配置的路由请求体零改动。
+- `topP` / `topK` / `minP` 宿主根本没有对应字段，因此配置了即生效。
+- 四个参数的值都是原样发送，`0` 同样是合法值、不会被真值判定吃掉。多数实现里 `0`
+  表示「关闭该截断」。
+- **face 能力优先于配置**：`topK` 在 `openai-responses` 面不发送，`minP` 只在
+  `openai-completions` 面发送（Anthropic Messages 与 Responses 两个 API 都不定义
+  `min_p`）。被丢弃的键会出现在插件 debug 日志
+  `sampling resolved=… face=… keys=… dropped=…` 里——这是能力差异而非配置错误，
+  所以同一张表可以跨 face 复用。
+
+### 已知坏端点：两组推荐配置
+
+对「随机采样路径已坏」的量化端点：
+
+```yaml
+# 方案 A（推荐，确定性）：全链路贪心——唯一被反复验证稳定的档位。
+sampling:
+  local-35/Qwen4-35B-A3B:
+    temperature: 0
+
+# 方案 B（需要随机性时）：保留温度，用 minP 绕开坏采样路径
+#（topK: 1 也能止坍缩——它等价于贪心——但贪心在长回答上会陷入重复循环，已实测。）
+sampling:
+  local-35/Qwen4-35B-A3B:
+    temperature: 0.7
+    minP: 0.05        # 实测 minP=0.5 已能救；先从低值开始再调
+```
+
+**反例（实测）**：在该端点上，`topP`（一路调到 `0.01`）与 `topK: 20` **都救不了**
+坍缩，只有 `topK: 1` 与 `minP` 有效。不要以为「多配几个约束就好了」。
+
 ## 预览
 
 实况截图——**与 dsh-thinking-levels 联动**：自定义模型的"可思考"档位下拉（默认/关/开），演示能力检测 → 接管链路：

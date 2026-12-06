@@ -27,6 +27,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Volatile } from '@deepseek-ai/cosmokit';
 import z from '@deepseek-ai/schemastery';
+import type { SamplingConfig } from './adapter/sampling.ts';
 import type { HeaderRule } from './adapter/headers.ts';
 import { PI_AI_NAMESPACE } from './adapter/identify.ts';
 export { type PromptSource, type PromptSourceFace } from './adapter/prompt-source.ts';
@@ -53,6 +54,19 @@ export interface Config {
      * `{ "xiaomi/mimo-v2.6-flash": ["video", "audio"] }`.
      */
     extraInputs: Record<string, string[]> | Volatile<Record<string, string[]>>;
+    /**
+     * Per-route sampling overrides for taken-over dispatches, keyed by
+     * `provider/model` then `provider` (the `extraInputs` shape). `temperature`
+     * is injected only when the caller left it undefined — the host loop never
+     * sets one, so a custom gateway would otherwise fall back to its own
+     * default (vLLM's 1.0), which some quantized kernels sample
+     * catastrophically from. `topP` / `topK` / `minP` have no host field, so
+     * they apply whenever configured. `0` is a legal value for all four.
+     * `topK` is not sent on the `openai-responses` face and `minP` only on the
+     * `openai-completions` face (the other APIs do not define them).
+     * Example: `{ "local-35/Qwen4-35B-A3B": { temperature: 0, topP: 0.95, topK: 20 } }`.
+     */
+    sampling: Record<string, SamplingConfig> | Volatile<Record<string, SamplingConfig>>;
     /** Expose the `read_video` tool (registers always; this gate applies per execution). */
     videoTool: boolean | Volatile<boolean>;
     /**
@@ -81,6 +95,17 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     providers: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     modalFallback: z<"refuse" | "mask", "refuse" | "mask", "volatile-defined">;
     extraInputs: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, "volatile-defined">;
+    sampling: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<{
+        temperature?: number | null | undefined;
+        topP?: number | null | undefined;
+        topK?: number | null | undefined;
+        minP?: number | null | undefined;
+    } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
+        temperature: z<number, number, "plain">;
+        topP: z<number, number, "plain">;
+        topK: z<number, number, "plain">;
+        minP: z<number, number, "plain">;
+    }>>, string>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
     headerRules: z<NoInfer<({
         providers?: string[] | null | undefined;
@@ -98,6 +123,17 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     providers: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     modalFallback: z<"refuse" | "mask", "refuse" | "mask", "volatile-defined">;
     extraInputs: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<("audio" | "video" | "pdf")[], string>>, "volatile-defined">;
+    sampling: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<{
+        temperature?: number | null | undefined;
+        topP?: number | null | undefined;
+        topK?: number | null | undefined;
+        minP?: number | null | undefined;
+    } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
+        temperature: z<number, number, "plain">;
+        topP: z<number, number, "plain">;
+        topK: z<number, number, "plain">;
+        minP: z<number, number, "plain">;
+    }>>, string>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
     headerRules: z<NoInfer<({
         providers?: string[] | null | undefined;

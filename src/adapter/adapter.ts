@@ -23,6 +23,8 @@ import { serializeAnthropic, translateAnthropic } from './anthropic.ts'
 import { serializeResponses, translateResponses } from './responses.ts'
 import { rootFor } from './face.ts'
 import { maskUncarriableMedia, withExtraInputs } from './mask.ts'
+import { resolveSampling, samplingFields, withSampling } from './sampling.ts'
+import type { SamplingConfig } from './sampling.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
 import type { ProviderResolver } from './config.ts'
@@ -41,6 +43,12 @@ export interface AdapterPolicy {
   extraInputs: Record<string, string[]>
   /** Per-baseURL-prefix header rules (static + dynamic sessionId), applied before fetch. */
   headerRules: HeaderRule[]
+  /**
+   * Per 'provider/model' / 'provider' sampling overrides for this dispatch:
+   * `temperature` fills only an unset caller value; `topP` / `topK` / `minP`
+   * are injected straight into the wire body (the host has no field for them).
+   */
+  sampling: Record<string, SamplingConfig>
 }
 
 /** Map an HTTP status to the harness failure code vocabulary. */
@@ -83,7 +91,7 @@ export class OpenAiCompletionsAdapter {
     private readonly resolveAttachments: () => AttachmentStoreLike | undefined,
     private readonly resolveApiKey: (options: GenerateOptions, apiKeyEnv: string | undefined) => Promise<string | undefined>,
     private readonly promptSources: PromptSourceRegistry,
-    private readonly resolvePolicy: () => AdapterPolicy = () => ({ modalFallback: 'refuse', extraInputs: {}, headerRules: [] }),
+    private readonly resolvePolicy: () => AdapterPolicy = () => ({ modalFallback: 'refuse', extraInputs: {}, headerRules: [], sampling: {} }),
   ) {}
 
   /**
@@ -174,6 +182,12 @@ export class OpenAiCompletionsAdapter {
         working = { ...input, messages: masked.messages as never }
       }
     }
+    // Sampling overrides arrive before the prompt rewrite: this is request
+    // assembly, not prompt rewriting. `temperature` only fills an unset caller
+    // value (the host loop sets none, so a gateway otherwise samples at its
+    // own default); the other knobs ride the wire body further down.
+    const configuredSampling = resolveSampling(policy.sampling, String(input.provider), String(input.model))
+    working = withSampling(working, configuredSampling)
     // Modality gate first: an undeclared attachment is refused before any
     // bytes are read or anything is sent (silent loss becomes a loud refusal).
     enforceModalities(working, capability, provider.face)
@@ -221,11 +235,14 @@ export class OpenAiCompletionsAdapter {
           ...baseHeaders,
           ...(apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` }),
         }
+    // Sampling knobs the host has no field for (top_p / top_k / min_p) go
+    // straight into the body, filtered to what this face actually defines.
+    const samplingWire = samplingFields(configuredSampling, face)
     const body = face === 'anthropic-messages'
-      ? serializeAnthropic(options, capability, media)
+      ? serializeAnthropic(options, capability, media, samplingWire)
       : face === 'openai-responses'
-        ? serializeResponses(options, capability, media)
-        : await serializeRequest(options, capability, image, media)
+        ? serializeResponses(options, capability, media, samplingWire)
+        : await serializeRequest(options, capability, image, media, samplingWire)
 
     // Header injection seam: per-baseURL-prefix static + dynamic (sessionId)
     // rules applied after face auth headers, before the fetch — unmatched

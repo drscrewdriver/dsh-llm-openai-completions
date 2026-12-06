@@ -82,6 +82,64 @@ llm-pi-ai:
             thinkingFormat: qwen        # enable_thinking only, no reasoning_effort
 ```
 
+## Sampling overrides (per-route)
+
+The harness's main chat loop never sets a `temperature`, so a custom gateway applies its
+own default — vLLM's is `1.0`. Some quantized kernels sample catastrophically from that
+path (measured on one NVFP4 + speculative-decoding vLLM endpoint: `temperature >= 0.15`
+collapses the output, `0` is sane). The `sampling` table pins sampling values for
+**taken-over routes only**:
+
+```yaml
+llm-openai-completions:
+  sampling:
+    local-35/Qwen4-35B-A3B:      # exact provider/model key
+      temperature: 0
+      topP: 0.95
+      topK: 20
+      minP: 0.05
+    local-35:                    # provider-wide fallback (exact key wins)
+      temperature: 0
+```
+
+Semantics:
+
+- Keyed by `provider/model`, then `provider` — the same shape as `extraInputs`.
+- `temperature` fills in **only when the caller left it unset**. An explicit caller
+  value, including `0`, always wins; routes you do not configure are untouched.
+- `topP` / `topK` / `minP` have no host field at all, so they apply whenever configured.
+- `0` is a legal value for every knob and is sent verbatim — no truthiness filtering.
+  In most implementations `0` means "disable this truncation".
+- Face capability wins over configuration: `topK` is not sent on `openai-responses`, and
+  `minP` is sent only on `openai-completions` (the Anthropic Messages and Responses APIs
+  define no `min_p`). Dropped knobs show up in the plugin's debug log as
+  `sampling resolved=… face=… keys=… dropped=…` — a capability gap, not a config error,
+  so the same table stays reusable across faces.
+
+### Known-bad endpoints: two recipes
+
+For a quantized endpoint whose random-sampling path is broken:
+
+```yaml
+# Recipe A (recommended, deterministic): greedy end to end — the only setting
+# that was repeatedly verified stable.
+sampling:
+  local-35/Qwen4-35B-A3B:
+    temperature: 0
+
+# Recipe B (when you need randomness): keep the temperature, bypass the broken
+# sampler with minP. (topK: 1 also stops the collapse — it is equivalent to
+# greedy — but greedy can loop on longer answers; measured.)
+sampling:
+  local-35/Qwen4-35B-A3B:
+    temperature: 0.7
+    minP: 0.05        # minP 0.5 already rescued output in the measurement; start low
+```
+
+**Counter-example (measured):** on that endpoint neither `topP` (down to `0.01`) nor
+`topK: 20` rescues the collapse — only `topK: 1` and `minP` do. Do not assume "a few more
+constraints will fix it".
+
 ## Preview
 
 Live screenshot — **powered together with dsh-thinking-levels**: the custom model's "thinkable"

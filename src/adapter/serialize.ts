@@ -115,6 +115,12 @@ export interface WireRequest {
   reasoning_effort?: string
   tools?: WireTool[]
   temperature?: number
+  /** vLLM extension (not OpenAI-standard); sent when configured. */
+  top_p?: number
+  /** vLLM extension; sent when configured. */
+  top_k?: number
+  /** vLLM extension; sent when configured. */
+  min_p?: number
   max_tokens?: number
   stop?: string[]
 }
@@ -435,6 +441,8 @@ function stripMedia(messages: readonly WireableMessage[]): WireableMessage[] {
  * @param image - the attachment-aware image source; only honored when the
  *   model is vision-capable (non-vision models keep rejecting images loudly).
  * @param media - pre-collected media blobs keyed by attachment id.
+ * @param sampling - wire sampling fields from the route's configured
+ *   overrides (already face-filtered); defaults to none.
  * @returns the chat-completions request body.
  */
 export async function serializeRequest(
@@ -442,6 +450,7 @@ export async function serializeRequest(
   capability: ModelCapability,
   image: ImageSource | undefined,
   media: MediaMap = new Map(),
+  sampling: Record<string, number> = {},
 ): Promise<WireRequest> {
   if (options.purpose === 'session-title') options = { ...options, messages: stripMedia(options.messages as readonly WireableMessage[]) as never }
 
@@ -468,6 +477,12 @@ export async function serializeRequest(
     ...resolveThinking(options, capability),
     ...tools !== undefined && tools.length > 0 ? { tools } : {},
     ...options.temperature !== undefined ? { temperature: options.temperature } : {},
+    // Configured knobs the host has no field for. Expanded one by one (not
+    // `...sampling`) so the face filtering upstream stays the single gate and
+    // camelCase config names can never leak onto the wire.
+    ...sampling.top_p !== undefined ? { top_p: sampling.top_p } : {},
+    ...sampling.top_k !== undefined ? { top_k: sampling.top_k } : {},
+    ...sampling.min_p !== undefined ? { min_p: sampling.min_p } : {},
     ...options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens },
     ...options.stop !== undefined ? { stop: options.stop } : {},
   }

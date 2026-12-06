@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.14
+
+- **新增 `sampling` 配置面**（按 `provider/model`，`provider` 级兜底）：四个子键
+  `temperature` / `topP` / `topK` / `minP`，只作用于本插件接管的路由。背景：宿主主对话
+  路径从不设 `temperature`，自定义网关于是回落到自己的默认值（vLLM 是 `1.0`），
+  部分量化 kernel 在这条路径上会输出坍缩。
+- **语义分离**：`temperature` 仅在调用方未给值时补（调用方显式传值——含 `0`——一律尊重）；
+  `topP` / `topK` / `minP` 宿主无对应字段，配置即生效。四个参数都按 `typeof === 'number'`
+  判定，`0` 真的会发到 wire 上。
+- **按 face 过滤**：`topK` 在 `openai-responses` 面不发送；`minP` 只在
+  `openai-completions` 面发送（Anthropic Messages 与 Responses 两个 API 都不定义
+  `min_p`）。这是能力差异而非配置错误，故静默丢弃并在 debug 日志
+  `sampling resolved=… face=… keys=… dropped=…` 里点名（未配置时也打，便于对账）。
+- **三条 face 全部接通**：`serialize.ts` / `anthropic.ts` / `responses.ts` 各加第 4 个
+  可选参数（默认 `{}`，既有调用点与用例逐字节不变）。
+- 文档：README / README.zh 新增「采样参数」章节与两组已知坏端点配方（方案 A `temperature: 0`；
+  方案 B `temperature: 0.7 + minP`），并写明反例——`topP` 与 `topK: 20` 救不了该坍缩。
+- 测试：新增 `tests/sampling.spec.ts`（19 例）、`tests/sampling-config.spec.ts`（12 例）、
+  `tests/sampling-wire.spec.ts`（8 例，真实 adapter + stub fetch 断言请求体）；全套 181/181 绿。
+
 ## 0.4.13
 
 - **headerRules 现在对 pi-ai 原生路由也生效**（opencode-go 修复）：新增

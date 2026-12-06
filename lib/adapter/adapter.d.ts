@@ -15,6 +15,7 @@
  * @module dsh-llm-openai-completions/adapter
  */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm';
+import type { SamplingConfig } from './sampling.ts';
 import type { ProviderResolver } from './config.ts';
 import type { HeaderRule } from './headers.ts';
 import type { PromptSourceRegistry } from './prompt-source.ts';
@@ -29,6 +30,12 @@ export interface AdapterPolicy {
     extraInputs: Record<string, string[]>;
     /** Per-baseURL-prefix header rules (static + dynamic sessionId), applied before fetch. */
     headerRules: HeaderRule[];
+    /**
+     * Per 'provider/model' / 'provider' sampling overrides for this dispatch:
+     * `temperature` fills only an unset caller value; `topP` / `topK` / `minP`
+     * are injected straight into the wire body (the host has no field for them).
+     */
+    sampling: Record<string, SamplingConfig>;
 }
 /** Minimal attachment-store face for resolving durable media bytes at runtime. */
 export interface AttachmentStoreLike {

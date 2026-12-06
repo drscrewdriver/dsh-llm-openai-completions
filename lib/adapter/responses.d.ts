@@ -27,6 +27,7 @@ export interface ResponsesRequest {
         effort: 'minimal' | 'low' | 'medium' | 'high';
     };
     temperature?: number;
+    top_p?: number;
     tools?: Array<{
         type: 'function';
         name: string;
@@ -44,7 +45,7 @@ export declare function effortFor(effort: unknown): 'minimal' | 'low' | 'medium'
  *   beyond symmetry; Responses takes max_output_tokens from the request).
  * @param media - pre-collected media blobs keyed by attachment id.
  */
-export declare function serializeResponses(options: GenerateOptions, capability: ModelCapability, media: MediaMap): ResponsesRequest;
+export declare function serializeResponses(options: GenerateOptions, capability: ModelCapability, media: MediaMap, sampling?: Record<string, number>): ResponsesRequest;
 /**
  * Consume Responses SSE payloads and yield StreamChunks. Item lifecycle:
  * `response.output_item.added` opens message/reasoning/function_call items,

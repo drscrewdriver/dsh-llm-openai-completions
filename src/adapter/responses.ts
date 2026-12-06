@@ -39,6 +39,7 @@ export interface ResponsesRequest {
   max_output_tokens?: number
   reasoning?: { effort: 'minimal' | 'low' | 'medium' | 'high' }
   temperature?: number
+  top_p?: number
   tools?: Array<{ type: 'function'; name: string; description: string; parameters: unknown; strict: boolean }>
 }
 
@@ -109,6 +110,7 @@ export function serializeResponses(
   options: GenerateOptions,
   capability: ModelCapability,
   media: MediaMap,
+  sampling: Record<string, number> = {},
 ): ResponsesRequest {
   const raw = options.messages as readonly WireableMessage[]
   const system = systemText(options, raw)
@@ -189,6 +191,10 @@ export function serializeResponses(
     ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
     ...(effort !== undefined ? { reasoning: { effort } } : {}),
     ...options.temperature !== undefined ? { temperature: options.temperature } : {},
+    // Only `top_p` exists here: the Responses API defines neither `top_k` nor
+    // `min_p`. They are face-filtered upstream; if either still showed up it
+    // would be a filtering bug, so never spread this record blindly.
+    ...sampling.top_p !== undefined ? { top_p: sampling.top_p } : {},
     ...tools !== undefined && tools.length > 0 ? { tools } : {},
   }
 }
