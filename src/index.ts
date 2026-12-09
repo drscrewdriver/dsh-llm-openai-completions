@@ -219,6 +219,51 @@ async function resolveApiKey(ctx: Context, apiKeyEnv: string | undefined): Promi
   return value
 }
 
+/** The `tools` service faces this plugin uses: insert, plus the `get` probe. */
+interface ToolsFace {
+  register?: (definition: unknown) => unknown
+  get?: (name: string) => unknown
+}
+
+/** One mount-probe verdict; `unknown` means the host told us nothing either way. */
+type RegistrationProbe = 'registered' | 'absent' | 'unknown'
+
+/**
+ * Probe the tools service for an existing `read_video` registration.
+ *
+ * The fact "read_video is registered" is owned by the service, so probing it
+ * survives a second MODULE instance of this plugin — dshmarket's hot-mount tree
+ * and the profile bundle layer resolve separate copies, and a module-level flag
+ * would be per copy (issue #1). `unknown` covers hosts older than the probe
+ * (`get` absent) and a `get` that throws: the caller then relies on the
+ * duplicate-error fallback instead of guessing.
+ */
+function readVideoRegistered(tools: ToolsFace): RegistrationProbe {
+  if (typeof tools.get !== 'function') return 'unknown'
+  try {
+    return tools.get('read_video') === undefined ? 'absent' : 'registered'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** Message of an unknown thrown value, for logging and the duplicate check. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Host duplicate-insert error for this tool: `tool "read_video" is already
+ * registered…`. The wording differs by layer (`(for a per-agent variant…)` on
+ * the global one, `in this scope` on a scoped one), so match the invariant
+ * "is already registered" + the tool name and nothing else — every other
+ * registration failure has to stay loud.
+ */
+function isDuplicateReadVideo(error: unknown): boolean {
+  const message = messageOf(error)
+  return message.includes('is already registered') && message.includes('read_video')
+}
+
 /**
  * Plugin body.
  * @param ctx - host context carrying llm / settings / credentials services.
@@ -270,15 +315,39 @@ interface ResolvedConfig {
     },
   )
 
-  // The read_video tool: registers unconditionally (tool visibility is
+  // The read_video tool: registers once per process (tool visibility is
   // session-global), while the `videoTool` setting gates each execution —
   // a settings edit applies without a remount.
-  const tools = ctx.get('tools') as { register?: (definition: unknown) => void } | undefined
+  //
+  // Idempotent across DOUBLE MOUNTS (issue #1): one process can mount this
+  // plugin twice — dshmarket's hot-mount tree plus the profile bundle layer —
+  // and the host refuses the second `read_video` insert (`tool "read_video" is
+  // already registered`), which aborted the whole activation. Probe first (the
+  // service owns the fact, so this crosses module instances), then fall back to
+  // the duplicate-error check for hosts without `get` — and rethrow anything
+  // that is not a duplicate, so a host contract change stays visible rather
+  // than being swallowed.
+  const tools = ctx.get('tools') as ToolsFace | undefined
   if (typeof tools?.register === 'function') {
-    tools.register(buildVideoTool(
-      () => ctx.get('attachments'),
-      () => ({ videoTool: current().videoTool }),
-    ))
+    const probe = readVideoRegistered(tools)
+    if (probe === 'registered') {
+      ctx.logger?.debug?.('[llm-openai-completions] read_video is already registered by another mount; skipping')
+    } else {
+      try {
+        tools.register(buildVideoTool(
+          () => ctx.get('attachments'),
+          () => ({ videoTool: current().videoTool }),
+        ))
+      } catch (error) {
+        if (!isDuplicateReadVideo(error)) throw error
+        ctx.logger?.debug?.(
+          '[llm-openai-completions] read_video is already registered by another mount: %s', messageOf(error))
+      }
+      if (probe === 'unknown') {
+        ctx.logger?.debug?.(
+          '[llm-openai-completions] tools service exposes no usable get() probe; duplicate read_video detection relies on the registration error alone')
+      }
+    }
   } else {
     ctx.logger?.debug?.('[llm-openai-completions] no tools service mounted; read_video not registered')
   }

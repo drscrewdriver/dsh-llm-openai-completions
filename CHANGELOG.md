@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.15
+
+- **修复双挂载激活中断（issue #1）**：同一进程里插件被挂载两次时（dshmarket hot-mount 树 +
+  profile bundle 层，两条解析路径各拿一份模块实例），宿主对第二个 `read_video` 插入抛
+  `tool "read_video" is already registered`，异常打断整个 `apply()`，插件其余能力
+  （takeover 监听、prompt-source seam、headerRules）一并失效。
+- **注册改为幂等**：先探测宿主 `tools.get('read_video')`——"是否已注册"这个事实归 service
+  所有，所以探测跨模块实例有效（模块级 latch 无效，正因为它按实例各自为政）；探到已注册就跳过
+  并留 debug 日志。没有 `get` 的宿主（peer 低至 `0.1.0-rc.2`）退回异常兜底。
+- **兜底必须窄**：只有 `is already registered` + 工具名同时命中才吞（全局层
+  `(for a per-agent variant…)` 与作用域层 `in this scope` 两种文案都识别）；schema 校验、
+  保留名之类的真实注册失败原样 rethrow——宿主契约变化不会被静默吞掉。
+- 单次挂载路径逐字节不变：同一 `buildVideoTool` 调用、同一 `videoTool` 运行时 gate、同一
+  else 分支，工具定义与 disposer 语义未动。
+- 测试：新增 `tests/read-video-registration.spec.ts`（9 例：两种文案、fail loud、双挂载只注册
+  一次、`get` 抛错时退回兜底）；全套 191/191 绿。回滚验证：把注册块还原成无条件
+  `register` 后该 spec 5 例失败。
+- **已知限制**：第二个挂载跳过注册后不持有 disposer。若第一个挂载（hot 树）先被卸载，
+  `read_video` 会随之消失，直到下一次挂载。彻底解决需要 refcount 所有权，属生命周期改造，
+  不在本次修复范围。
+
 ## 0.4.14
 
 - **新增 `sampling` 配置面**（按 `provider/model`，`provider` 级兜底）：四个子键
