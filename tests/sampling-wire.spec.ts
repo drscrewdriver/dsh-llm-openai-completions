@@ -108,6 +108,28 @@ describe('sampling reaches the wire body', () => {
     expect(body.min_p).toBe(0.05)
   })
 
+  it('sends repetition_penalty and presence_penalty on the completions face', async () => {
+    const body = await dispatchBody('openai-completions', {
+      'local-35': { repetitionPenalty: 1.05, presencePenalty: 0.3 },
+    })
+    expect(body.repetition_penalty).toBe(1.05)
+    expect(body.presence_penalty).toBe(0.3)
+  })
+
+  it('drops both repeat penalties on the faces that do not define them', async () => {
+    const anthropic = await dispatchBody('anthropic-messages', {
+      'local-35': { repetitionPenalty: 1.1, presencePenalty: 0.6 },
+    })
+    expect('repetition_penalty' in anthropic).toBe(false)
+    expect('presence_penalty' in anthropic).toBe(false)
+    vi.unstubAllGlobals()
+    const responses = await dispatchBody('openai-responses', {
+      'local-35': { repetitionPenalty: 1.1, presencePenalty: 0.6 },
+    })
+    expect('repetition_penalty' in responses).toBe(false)
+    expect('presence_penalty' in responses).toBe(false)
+  })
+
   it('sends zeros verbatim for all four knobs (no falsy filtering)', async () => {
     const body = await dispatchBody('openai-completions', {
       'local-35': { temperature: 0, topP: 0, topK: 0, minP: 0 },

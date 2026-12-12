@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.4.16
+
+- **新增退化回环守卫**（`adapter/degeneration.ts`）：本地量化路由偶尔会在生成中途退化成
+  「前缀增殖」回环——反复重吐自己句子的一个不断变长的前缀（`NowNow I INowNow I understand
+  theNow I understand the...`）。实测样本 1230 字符只说了这一句；本机会话里最坏的一条记录，
+  一轮吐了 **1.66 MB**。这类失败**没有任何传输层信号**：HTTP 全成功、流以正常 `stop` 结束，
+  重试策略永远看不见；唯一能看见的是读 token 流的那一层，所以守卫装在这里。
+- **判据是两条实测指标**（尾部 1200 字符窗口）：`deflate(bytes)/chars` 与 5-gram 重复位置
+  占比。两条都越线才进入结构判定：`zip ≤ 0.16` 且 `repeat ≥ 0.85`，且累计 ≥ 800 字符才开始判。
+  单信号都有反例，所以必须两条同时成立。
+- **修正上一版的空判与误报（本次）**：上一版声称「四类合法重复零误报」，但标定用的
+  表格样本 640 字符、清单样本 508 字符，**都短于 `minChars`(800)**，从未被真正判过——那组
+  「零误报」断言是空转的。按守卫实际会判的长度重测（≥1024 字符，尾部 1200 窗口）：退化样本
+  0.097/0.920、表格×8 0.123/0.877、清单×8 0.080/0.926。**表格比退化样本更不可压缩、同时更重复**，
+  两条阈值全都越线，任何阈值调整都分不开两者（这也是本版不再靠调阈值的原因）。
+- **新判据是结构性的**：新增纯函数 `shortestPeriod()`（KMP 前缀函数求精确最小周期，要求零失配）
+  与 `classifyWindow()`（五段判定：信号不足 → 无精确周期 = `prefix-amplification` →
+  周期 < `minPeriodChars`(48) = `short-loop` → 单元非空行数 ≥ `minUnitLines`(3) = 放行
+  `structured-template` → 其余 = `verbatim-unit-loop`）。前缀增殖回环**根本没有周期**，
+  这正是它与重复表格可分的结构性理由，不依赖阈值微调。
+  `DegenerationEvidence.reason` 相应扩为 `'prefix-amplification' | 'short-loop' |
+  'verbatim-unit-loop' | 'oversize'`，并新增 `period` / `unitLines` 两个实测字段进失败文案。
+- **tool-call 通道纳入守卫**：`DegenerationChannel` 增加 `'arguments'`，
+  `guarded()` 的观测分支扩为三路（`text-delta` / `reasoning-delta` / `tool-call-delta`），
+  hold 计数同时计入 `argumentsDelta.length`。函数参数 JSON 里的回环不渲染任何东西，只有这一层
+  看得见；hold 不计入则参数尾部会漏到消费者。
+- **动作是不修补**：判定即中止本次生成并抛 `LlmError(code: 'DEGENERATE')`，不重写模型输出
+  （那才是猜）。因为什么都没产出，重试安全；把 `DEGENERATE` 加进该路由的
+  `retryPolicy.retryableCodes` 即可自动重试（`retryPolicy` 位于 provider 配置之下）。
+- **采样钮扩两个**：`sampling` 表新增 `repetitionPenalty`（线上 `repetition_penalty`，
+  vLLM / llama.cpp / SGLang 扩展）与 `presencePenalty`（线上 `presence_penalty`，OpenAI 兼容
+  加性惩罚）。两者数学不同、后端不同，**不互相代替**；都不是 OpenAI 官方字段，只在
+  `openai-completions` 面发送，Anthropic Messages 与 Responses 面按既有能力表丢弃并记进
+  `dropped=` 日志。
+- **判到退化即按路由临时升档**：守卫每 trip 一次，把该 `provider/model` 的
+  `repetitionPenalty` / `presencePenalty` 抬一档（覆盖该路由配置值），TTL 10 分钟，该路由一次
+  健康完成即清除。升档是适配器实例的内存状态，**从不写回配置**——守卫不偷偷改用户设置。
+- **单块硬上限**：`maxBlockChars`（默认 200000）无论压缩率如何都判退化，直接覆盖上面那条
+  1.66 MB 的失控路径。
+- **配置面**：新增 `degeneration` 段（`enabled` / `windowChars` / `minChars` / `maxZip` /
+  `minRepeat` / `minPeriodChars` / `minUnitLines` / `maxBlockChars`），默认按实测值开启；
+  缺省或残缺值一律回落到实测默认，不会被静默关掉。
+- **接线**：三个 wire face 共用一条 `guarded()` 包装（completions / anthropic / responses），
+  `text-delta` 与 `reasoning-delta` 分别判定（实测退化发生在 reasoning 通道）。
+- 测试：`tests/sampling-wire.spec.ts` 增至含两个新钮的线上形状断言；`tests/degeneration.spec.ts`
+  重写为 31 例（`shortestPeriod` 4 例、`classifyWindow` 7 例、
+  三条受判通道的合法/退化样本、禁用/超限/最小证据、`resolveDegeneration` 兜底含两个新键、
+  dispatch 边界三例），`tests/degeneration-guard.spec.ts` 增至 5 例（新增参数流 dispatch 边界与
+  健康参数流完整 flush）。
+- **红绿自证**（两处注掉再跑）：注掉 `classifyWindow` 第 4 步的结构化模板豁免 → **5 例转红**
+  （表格×8 / 清单×8 的 `classifyWindow` 与 `feed` 两组断言 + 双信号分离例）；注掉 `guarded()`
+  的 `tool-call-delta` 分支 → **1 例转红**（参数流 dispatch 边界）。两处恢复后 36/36 全绿。
+
 ## 0.4.15
 
 - **修复双挂载激活中断（issue #1）**：同一进程里插件被挂载两次时（dshmarket hot-mount 树 +

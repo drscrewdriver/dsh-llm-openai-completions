@@ -107,14 +107,23 @@ Semantics:
 - Keyed by `provider/model`, then `provider` — the same shape as `extraInputs`.
 - `temperature` fills in **only when the caller left it unset**. An explicit caller
   value, including `0`, always wins; routes you do not configure are untouched.
-- `topP` / `topK` / `minP` have no host field at all, so they apply whenever configured.
+- `topP` / `topK` / `minP` / `repetitionPenalty` / `presencePenalty` have no host
+  field at all, so they apply whenever configured. `repetitionPenalty` (vLLM / llama.cpp /
+  SGLang; `> 1` suppresses tokens already present) and `presencePenalty` (OpenAI-compatible
+  additive form) are **not interchangeable** — different math, different backends. Neither is
+  part of the OpenAI API itself; configure one only for a backend that documents it.
 - `0` is a legal value for every knob and is sent verbatim — no truthiness filtering.
   In most implementations `0` means "disable this truncation".
 - Face capability wins over configuration: `topK` is not sent on `openai-responses`, and
-  `minP` is sent only on `openai-completions` (the Anthropic Messages and Responses APIs
-  define no `min_p`). Dropped knobs show up in the plugin's debug log as
-  `sampling resolved=… face=… keys=… dropped=…` — a capability gap, not a config error,
-  so the same table stays reusable across faces.
+  `minP` / `repetitionPenalty` / `presencePenalty` are sent only on `openai-completions`
+  (the Anthropic Messages and Responses APIs define none of them). Dropped knobs show up in
+  the plugin's debug log as `sampling resolved=… face=… keys=… dropped=…` — a capability
+  gap, not a config error, so the same table stays reusable across faces.
+- **Degeneration escalation is transient and per route.** When the degeneration guard trips on
+  a route, that route's next requests carry `repetitionPenalty` / `presencePenalty` raised by
+  the guard's own steps (on top of, and overriding, your configured values) for 10 minutes, or
+  until a completion on that route finishes healthy. Escalation never persists to config: it is
+  in-memory state on the adapter instance, keyed by `provider/model`.
 
 ### Known-bad endpoints: two recipes
 
@@ -139,6 +148,89 @@ sampling:
 **Counter-example (measured):** on that endpoint neither `topP` (down to `0.01`) nor
 `topK: 20` rescues the collapse — only `topK: 1` and `minP` do. Do not assume "a few more
 constraints will fix it".
+
+## Degeneration guard
+
+A local quantized route occasionally **degenerates** mid-generation into a prefix-amplification
+loop: it keeps re-emitting an ever-growing prefix of its own sentence, which reads as
+
+```
+NowNow I INowNow I understand theNow I understand theNow I understand the...
+```
+
+The measured sample spends 1230 characters saying that one sentence; the worst session record
+found in the wild emitted **1.66 MB** of it in a single turn. **No transport mechanism can see
+this**: every HTTP call succeeded and the stream ended with a normal `stop`, so no retry policy
+ever fires. The only layer that can see it is the one reading the token stream — so the guard
+lives there.
+
+Two measured signals, over the trailing 1200-char window: `deflate(bytes)/chars` (compressibility)
+and the fraction of 5-gram positions that repeat. Both must trip: `zip ≤ 0.16` **and**
+`repeat ≥ 0.85`, and nothing is judged before 800 chars:
+
+| sample (scored length) | zip | repeat | exact period | unit lines | verdict |
+| --- | --- | --- | --- | --- | --- |
+| degenerate (this bug, 1200) | 0.097 | 0.920 | none | — | trip: prefix-amplification |
+| table repeated 8x (1024) | 0.123 | 0.877 | 128 | 4 | pass: structured-template |
+| checklist repeated 8x (1016) | 0.080 | 0.926 | 127 | 5 | pass: structured-template |
+| `{"k":"v"},` repeated 60x (600) | 0.032 | 0.983 | 10 | 1 | trip: short-loop |
+| `I will keep going. ` repeated (1200) | 0.027 | 0.984 | 19 | 1 | trip: short-loop |
+| `package-lock.json` (1200) | 0.172 | 0.793 | — | — | pass: signal below both thresholds |
+| ordinary prose (1200) | 0.361 | 0.415 | — | — | pass: signal below both thresholds |
+
+Those two signals are necessary but **not sufficient**, and an earlier version of this guard
+claimed otherwise: its "legitimate" fixtures were 640 and 508 chars, shorter than `minChars`, so
+they were never judged and the zero-false-positive claim was an empty test. At a length the guard
+actually scores, the repeated table trips *both* thresholds — it is less compressible but more
+repetitive than the degenerate sample, so no threshold can admit one and reject the other.
+
+Structure is the discriminator. Once both signals trip, the window's **exact repeat period** (KMP
+prefix function, zero mismatch) and that period's **non-empty line count** decide:
+
+| # | condition | verdict |
+| --- | --- | --- |
+| 1 | `zip > maxZip` or `repeat < minRepeat` | pass (not enough signal) |
+| 2 | no exact period | trip `prefix-amplification` |
+| 3 | period < `minPeriodChars` (48) | trip `short-loop` |
+| 4 | unit has ≥ `minUnitLines` (3) non-empty lines | pass `structured-template` |
+| 5 | otherwise | trip `verbatim-unit-loop` |
+
+The amplification loop has no period at all (it re-enters its sentence at a shifting seam), which
+is exactly why it is separable from a repeated table. Tool-call arguments
+(`tool-call-delta.argumentsDelta`) are a third judged channel: a loop inside a function's JSON
+renders nothing, so only this layer can see it.
+
+On a trip the dispatch fails with `DEGENERATE` — it never rewrites or patches model output
+(that would be a guess). Nothing durable was produced, so a retry is safe and sensible: add
+`DEGENERATE` to the route's retryable codes and it retries automatically.
+
+```yaml
+llm-pi-ai:
+  providers:
+    local-35:
+      retryPolicy:
+        mode: normal
+        maxRetries: 2
+        retryableCodes: [DEGENERATE, EMPTY_RESPONSE, TIMEOUT, TRANSPORT]
+```
+
+The guard is tunable (normally unnecessary):
+
+```yaml
+llm-openai-completions:
+  degeneration:
+    enabled: true
+    windowChars: 1200     # trailing window the metrics score
+    minChars: 800         # no verdict below this many chars
+    maxZip: 0.16          # compressibility floor
+    minRepeat: 0.85       # 5-gram repeat ceiling
+    minPeriodChars: 48    # a repeat unit shorter than this is a loop, not a template
+    minUnitLines: 3       # non-empty lines a repeat unit needs to count as a template
+    maxBlockChars: 200000 # hard per-block size ceiling
+```
+
+The debug log names the evidence:
+`degenerated into a repetition loop: short-loop in arguments after 812 chars (zip=0.134, repeat=0.878, period=19, unitLines=1)`.
 
 ## Preview
 

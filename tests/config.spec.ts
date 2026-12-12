@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { providerResolverOf } from '../src/adapter/config.ts'
+import { Config, DEFAULT_CONFIG } from '../src/index.ts'
+import { DEFAULT_DEGENERATION } from '../src/adapter/degeneration.ts'
 
 /** The llm-pi-ai section a describe() read would return. */
 const piAiOf = (section: unknown) => section as import('../src/adapter/identify.ts').PiAiSection
@@ -119,5 +121,24 @@ describe('providerResolverOf — model capability resolution', () => {
     const model = providerResolverOf(piAiOf(settings['llm-pi-ai']))('local-35b')?.models['Qwen3.6-35B-A3B']
     expect(model?.thinkingFormat).toBe('qwen')
     expect(model?.supportsReasoningEffort).toBe(false)
+  })
+})
+
+describe('degeneration config surface', () => {
+  it('keeps DEFAULT_CONFIG.degeneration in lockstep with DEFAULT_DEGENERATION', () => {
+    // Two write points, one truth: the zod default and the code default must be
+    // field-for-field identical, or a settings row and a bare dispatch disagree.
+    expect(DEFAULT_CONFIG.degeneration).toEqual(DEFAULT_DEGENERATION)
+  })
+
+  it('declares both structural keys on the schema with the measured defaults', () => {
+    // The settings form is generated from the schema, so a key missing here is
+    // a knob the user cannot reach even though the policy honours it.
+    const nodes = (Config as unknown as { dict: { degeneration: { dict: Record<string, { meta?: { default?: number } }> } } })
+      .dict.degeneration.dict
+    expect(nodes.minPeriodChars?.meta?.default).toBe(DEFAULT_DEGENERATION.minPeriodChars)
+    expect(nodes.minUnitLines?.meta?.default).toBe(DEFAULT_DEGENERATION.minUnitLines)
+    expect(DEFAULT_DEGENERATION.minPeriodChars).toBe(48)
+    expect(DEFAULT_DEGENERATION.minUnitLines).toBe(3)
   })
 })

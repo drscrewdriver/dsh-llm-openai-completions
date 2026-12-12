@@ -105,14 +105,21 @@ llm-openai-completions:
 - 键形状为 `provider/model` → `provider` 兜底，与 `extraInputs` 完全一致。
 - `temperature` **只在调用方没给值时补**。调用方显式传了就尊重它（`0` 也算显式给值）；
   没配置的路由请求体零改动。
-- `topP` / `topK` / `minP` 宿主根本没有对应字段，因此配置了即生效。
+- `topP` / `topK` / `minP` / `repetitionPenalty` / `presencePenalty` 宿主根本没有对应
+  字段，因此配置了即生效。`repetitionPenalty`（vLLM / llama.cpp / SGLang 扩展，`> 1` 压制
+  已在上下文中的 token）与 `presencePenalty`（OpenAI 兼容的加性惩罚）**不可互换**：数学不同、
+  后端支持也不同。两者都不属于 OpenAI 官方字段，只给文档里确实声明支持的后端配置。
 - 四个参数的值都是原样发送，`0` 同样是合法值、不会被真值判定吃掉。多数实现里 `0`
   表示「关闭该截断」。
-- **face 能力优先于配置**：`topK` 在 `openai-responses` 面不发送，`minP` 只在
-  `openai-completions` 面发送（Anthropic Messages 与 Responses 两个 API 都不定义
-  `min_p`）。被丢弃的键会出现在插件 debug 日志
+- **face 能力优先于配置**：`topK` 在 `openai-responses` 面不发送，`minP` /
+  `repetitionPenalty` / `presencePenalty` 只在 `openai-completions` 面发送（Anthropic
+  Messages 与 Responses 两个 API 都不定义它们）。被丢弃的键会出现在插件 debug 日志
   `sampling resolved=… face=… keys=… dropped=…` 里——这是能力差异而非配置错误，
   所以同一张表可以跨 face 复用。
+- **退化升档是临时的、按路由生效的**：守卫在某条路由上判到退化后，该路由随后 10 分钟内的
+  请求会把 `repetitionPenalty` / `presencePenalty` 按守卫自己的档位抬高（覆盖你配置的值）；
+  该路由一次健康完成即清除升档。升档只存在适配器实例的内存里、按 `provider/model` 键控，
+  **从不写回配置**。
 
 ### 已知坏端点：两组推荐配置
 
@@ -134,6 +141,81 @@ sampling:
 
 **反例（实测）**：在该端点上，`topP`（一路调到 `0.01`）与 `topK: 20` **都救不了**
 坍缩，只有 `topK: 1` 与 `minP` 有效。不要以为「多配几个约束就好了」。
+
+## 退化回环守卫（degeneration）
+
+本地量化路由偶尔会在生成中途**退化**成「前缀增殖」回环——反复重吐自己句子的一个不断变长的前缀，
+读起来是：
+
+```
+NowNow I INowNow I understand theNow I understand theNow I understand the...
+```
+
+实测样本 1230 字符只说了这一句话；本机会话记录里最坏的一条，一轮吐了 **1.66 MB** 同样的东西。
+**没有任何传输层机制能发现它**：每次 HTTP 调用都成功，流以正常的 `stop` 结束，重试策略永远看不见。
+唯一能看见的，就是正在读 token 流的这一层——所以守卫装在这里。
+
+判定用两个实测信号（尾部 1200 字符窗口内）：`deflate(bytes)/chars`（压缩率）与 5-gram 重复位置占比。
+两个都越线才判退化，阈值 `zip ≤ 0.16` 且 `repeat ≥ 0.85`，且累计至少 800 字符才开始判：
+
+| 样本（实际判长） | zip | repeat | 精确周期 | 单元行数 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 退化（本 bug，1200） | 0.097 | 0.920 | 无 | — | trip: prefix-amplification |
+| 表格重复 8 次（1024） | 0.123 | 0.877 | 128 | 4 | pass: structured-template |
+| 清单重复 8 次（1016） | 0.080 | 0.926 | 127 | 5 | pass: structured-template |
+| `{"k":"v"},` 重复 60 次（600） | 0.032 | 0.983 | 10 | 1 | trip: short-loop |
+| `I will keep going. ` 重复（1200） | 0.027 | 0.984 | 19 | 1 | trip: short-loop |
+| `package-lock.json`（1200） | 0.172 | 0.793 | — | — | pass: 两阈值均未越线 |
+| 正常散文（1200） | 0.361 | 0.415 | — | — | pass: 两阈值均未越线 |
+
+这两个信号是**必要但不充分**的，本守卫的上一版却断言它们足够：当时用的「合法样本」只有 640 与
+508 字符，短于 `minChars`，从未被真正判过，所谓「零误报」是空判。按守卫实际会判的长度重测，
+重复的表格**两条阈值全都越线**——它比退化样本更不可压缩、同时更重复，任何阈值都分不开两者。
+
+真正的判据是结构。两条信号都越线后，改由窗口的**精确重复周期**（KMP 前缀函数，零失配）与
+该周期内的**非空行数**决定：
+
+| 步 | 条件 | 结论 |
+| --- | --- | --- |
+| 1 | `zip > maxZip` 或 `repeat < minRepeat` | pass（信号不足） |
+| 2 | 无精确周期 | trip `prefix-amplification` |
+| 3 | 周期 < `minPeriodChars`（48） | trip `short-loop` |
+| 4 | 单元非空行数 ≥ `minUnitLines`（3） | pass `structured-template` |
+| 5 | 其余 | trip `verbatim-unit-loop` |
+
+前缀增殖回环**根本没有周期**（它每次从不同接缝重入自己的句子），这正是它与重复表格可分的理由。
+工具参数（`tool-call-delta.argumentsDelta`）是第三条受判通道：函数 JSON 里的回环不渲染任何东西，
+只有这一层看得见。
+
+一旦判定，本次生成以 `DEGENERATE` 失败中止——**不重写、不修补**模型输出（那才是猜）。因为什么都没产出，
+重试是安全且合理的：把 `DEGENERATE` 加进该路由的重试码即可自动重试。
+
+```yaml
+llm-pi-ai:
+  providers:
+    local-35:
+      retryPolicy:
+        mode: normal
+        maxRetries: 2
+        retryableCodes: [DEGENERATE, EMPTY_RESPONSE, TIMEOUT, TRANSPORT]
+```
+
+守卫可调（一般不必）：
+
+```yaml
+llm-openai-completions:
+  degeneration:
+    enabled: true
+    windowChars: 1200     # 判据窗口（尾部字符）
+    minChars: 800         # 少于这么多字符不判
+    maxZip: 0.16          # 压缩率下限
+    minRepeat: 0.85       # 5-gram 重复占比上限
+    minPeriodChars: 48    # 周期短于此一律算短回环，不算模板
+    minUnitLines: 3       # 周期单元至少这么多非空行才算结构化模板
+    maxBlockChars: 200000 # 单块字符硬上限（超了直接判退化）
+```
+
+调试日志会打印判定依据：`degenerated into a repetition loop: short-loop in arguments after 812 chars (zip=0.134, repeat=0.878, period=19, unitLines=1)`。
 
 ## 预览
 

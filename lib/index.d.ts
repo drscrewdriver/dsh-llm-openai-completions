@@ -28,6 +28,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Volatile } from '@deepseek-ai/cosmokit';
 import z from '@deepseek-ai/schemastery';
 import type { SamplingConfig } from './adapter/sampling.ts';
+import type { DegenerationPolicy } from './adapter/degeneration.ts';
 import type { HeaderRule } from './adapter/headers.ts';
 import { PI_AI_NAMESPACE } from './adapter/identify.ts';
 export { type PromptSource, type PromptSourceFace } from './adapter/prompt-source.ts';
@@ -67,6 +68,15 @@ export interface Config {
      * Example: `{ "local-35/Qwen4-35B-A3B": { temperature: 0, topP: 0.95, topK: 20 } }`.
      */
     sampling: Record<string, SamplingConfig> | Volatile<Record<string, SamplingConfig>>;
+    /**
+     * Stream-degeneration guard. A route that falls into a repetition loop (the
+     * observed local NVFP4 failure: an ever-growing prefix re-emitted as
+     * `NowNow I INowNow I understand...`) is aborted with a `DEGENERATE`
+     * failure instead of streaming gibberish to the end of the token budget.
+     * Thresholds are the measured ones in `adapter/degeneration.ts`; the whole
+     * section is optional and defaults to the guard ON.
+     */
+    degeneration?: DegenerationPolicy | Volatile<DegenerationPolicy>;
     /** Expose the `read_video` tool (registers always; this gate applies per execution). */
     videoTool: boolean | Volatile<boolean>;
     /**
@@ -106,6 +116,34 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
         topK: z<number, number, "plain">;
         minP: z<number, number, "plain">;
     }>>, string>>, "volatile-defined">;
+    /**
+     * Stream-degeneration guard: a local route that falls into a repetition loop
+     * is aborted with `DEGENERATE` instead of streaming gibberish to the end of
+     * the budget, and the loop never reaches the transcript because the tail is
+     * held for `holdChars`. Defaults are the measured ones
+     * (`adapter/degeneration.ts`).
+     */
+    degeneration: z<NoInfer<Schemastery.ObjectS<NoInfer<{
+        enabled: z<boolean, boolean, "defined">;
+        windowChars: z<number, number, "defined">;
+        minChars: z<number, number, "defined">;
+        holdChars: z<number, number, "defined">;
+        maxZip: z<number, number, "defined">;
+        minRepeat: z<number, number, "defined">;
+        minPeriodChars: z<number, number, "defined">;
+        minUnitLines: z<number, number, "defined">;
+        maxBlockChars: z<number, number, "defined">;
+    }>>>, NoInfer<Schemastery.ObjectT<NoInfer<{
+        enabled: z<boolean, boolean, "defined">;
+        windowChars: z<number, number, "defined">;
+        minChars: z<number, number, "defined">;
+        holdChars: z<number, number, "defined">;
+        maxZip: z<number, number, "defined">;
+        minRepeat: z<number, number, "defined">;
+        minPeriodChars: z<number, number, "defined">;
+        minUnitLines: z<number, number, "defined">;
+        maxBlockChars: z<number, number, "defined">;
+    }>>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
     headerRules: z<NoInfer<({
         providers?: string[] | null | undefined;
@@ -134,6 +172,34 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
         topK: z<number, number, "plain">;
         minP: z<number, number, "plain">;
     }>>, string>>, "volatile-defined">;
+    /**
+     * Stream-degeneration guard: a local route that falls into a repetition loop
+     * is aborted with `DEGENERATE` instead of streaming gibberish to the end of
+     * the budget, and the loop never reaches the transcript because the tail is
+     * held for `holdChars`. Defaults are the measured ones
+     * (`adapter/degeneration.ts`).
+     */
+    degeneration: z<NoInfer<Schemastery.ObjectS<NoInfer<{
+        enabled: z<boolean, boolean, "defined">;
+        windowChars: z<number, number, "defined">;
+        minChars: z<number, number, "defined">;
+        holdChars: z<number, number, "defined">;
+        maxZip: z<number, number, "defined">;
+        minRepeat: z<number, number, "defined">;
+        minPeriodChars: z<number, number, "defined">;
+        minUnitLines: z<number, number, "defined">;
+        maxBlockChars: z<number, number, "defined">;
+    }>>>, NoInfer<Schemastery.ObjectT<NoInfer<{
+        enabled: z<boolean, boolean, "defined">;
+        windowChars: z<number, number, "defined">;
+        minChars: z<number, number, "defined">;
+        holdChars: z<number, number, "defined">;
+        maxZip: z<number, number, "defined">;
+        minRepeat: z<number, number, "defined">;
+        minPeriodChars: z<number, number, "defined">;
+        minUnitLines: z<number, number, "defined">;
+        maxBlockChars: z<number, number, "defined">;
+    }>>>, "volatile-defined">;
     videoTool: z<boolean, boolean, "volatile-defined">;
     headerRules: z<NoInfer<({
         providers?: string[] | null | undefined;

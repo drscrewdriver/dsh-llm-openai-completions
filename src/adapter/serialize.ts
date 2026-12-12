@@ -483,6 +483,8 @@ export async function serializeRequest(
     ...sampling.top_p !== undefined ? { top_p: sampling.top_p } : {},
     ...sampling.top_k !== undefined ? { top_k: sampling.top_k } : {},
     ...sampling.min_p !== undefined ? { min_p: sampling.min_p } : {},
+    ...sampling.repetition_penalty !== undefined ? { repetition_penalty: sampling.repetition_penalty } : {},
+    ...sampling.presence_penalty !== undefined ? { presence_penalty: sampling.presence_penalty } : {},
     ...options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens },
     ...options.stop !== undefined ? { stop: options.stop } : {},
   }

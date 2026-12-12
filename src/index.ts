@@ -38,6 +38,8 @@ import { providerResolverOf } from './adapter/config.ts'
 import { faceOf } from './adapter/face.ts'
 import type { SamplingConfig } from './adapter/sampling.ts'
 import { droppedSamplingKeys, resolveSampling, samplingFields } from './adapter/sampling.ts'
+import { DEFAULT_DEGENERATION, resolveDegeneration } from './adapter/degeneration.ts'
+import type { DegenerationPolicy } from './adapter/degeneration.ts'
 import { applyHeaderRules } from './adapter/headers.ts'
 import type { HeaderRule } from './adapter/headers.ts'
 import { applyHeaderRulesToHeaders } from './adapter/pi-headers.ts'
@@ -87,6 +89,15 @@ export interface Config {
    * Example: `{ "local-35/Qwen4-35B-A3B": { temperature: 0, topP: 0.95, topK: 20 } }`.
    */
   sampling: Record<string, SamplingConfig> | Volatile<Record<string, SamplingConfig>>
+  /**
+   * Stream-degeneration guard. A route that falls into a repetition loop (the
+   * observed local NVFP4 failure: an ever-growing prefix re-emitted as
+   * `NowNow I INowNow I understand...`) is aborted with a `DEGENERATE`
+   * failure instead of streaming gibberish to the end of the token budget.
+   * Thresholds are the measured ones in `adapter/degeneration.ts`; the whole
+   * section is optional and defaults to the guard ON.
+   */
+  degeneration?: DegenerationPolicy | Volatile<DegenerationPolicy>
   /** Expose the `read_video` tool (registers always; this gate applies per execution). */
   videoTool: boolean | Volatile<boolean>
   /**
@@ -122,6 +133,24 @@ export const Config = z.object({
     topK: z.number().min(0).max(1000),
     minP: z.number().min(0).max(1),
   })).default({}).volatile(),
+  /**
+   * Stream-degeneration guard: a local route that falls into a repetition loop
+   * is aborted with `DEGENERATE` instead of streaming gibberish to the end of
+   * the budget, and the loop never reaches the transcript because the tail is
+   * held for `holdChars`. Defaults are the measured ones
+   * (`adapter/degeneration.ts`).
+   */
+  degeneration: z.object({
+    enabled: z.boolean().default(DEFAULT_DEGENERATION.enabled),
+    windowChars: z.number().min(200).default(DEFAULT_DEGENERATION.windowChars),
+    minChars: z.number().min(200).default(DEFAULT_DEGENERATION.minChars),
+    holdChars: z.number().min(0).max(4000).default(DEFAULT_DEGENERATION.holdChars),
+    maxZip: z.number().min(0).max(1).default(DEFAULT_DEGENERATION.maxZip),
+    minRepeat: z.number().min(0).max(1).default(DEFAULT_DEGENERATION.minRepeat),
+    minPeriodChars: z.number().min(1).default(DEFAULT_DEGENERATION.minPeriodChars),
+    minUnitLines: z.number().min(1).default(DEFAULT_DEGENERATION.minUnitLines),
+    maxBlockChars: z.number().min(1000).default(DEFAULT_DEGENERATION.maxBlockChars),
+  }).default(DEFAULT_DEGENERATION).volatile(),
   videoTool: z.boolean().default(true).volatile(),
   headerRules: z.array(z.object({
     providers: z.array(z.string()).default([]),
@@ -138,6 +167,7 @@ export const DEFAULT_CONFIG: Config = {
   modalFallback: 'refuse',
   extraInputs: {},
   sampling: {},
+  degeneration: DEFAULT_DEGENERATION,
   videoTool: true,
   headerRules: [],
 }
@@ -281,6 +311,7 @@ interface ResolvedConfig {
   modalFallback: 'refuse' | 'mask'
   extraInputs: Record<string, string[]>
   sampling: Record<string, SamplingConfig>
+  degeneration: DegenerationPolicy
   videoTool: boolean
   headerRules: HeaderRule[]
 }
@@ -293,6 +324,7 @@ interface ResolvedConfig {
       modalFallback: readLive<'refuse' | 'mask'>(base.modalFallback, 'refuse'),
       extraInputs: readLive<Record<string, string[]>>(base.extraInputs, {}),
       sampling: readLive<Record<string, SamplingConfig>>(base.sampling, {}),
+      degeneration: resolveDegeneration(readLive<Partial<DegenerationPolicy> | undefined>(base.degeneration, undefined)),
       videoTool: readLive<boolean>(base.videoTool, true),
       headerRules: readLive<HeaderRule[]>(base.headerRules, []),
     }
@@ -311,7 +343,7 @@ interface ResolvedConfig {
     // Live policy knobs (mask fallback + extra modalities), re-read per stream.
     (): AdapterPolicy => {
       const cfg = current()
-      return { modalFallback: cfg.modalFallback, extraInputs: cfg.extraInputs, headerRules: cfg.headerRules, sampling: cfg.sampling }
+      return { modalFallback: cfg.modalFallback, extraInputs: cfg.extraInputs, headerRules: cfg.headerRules, sampling: cfg.sampling, degeneration: cfg.degeneration }
     },
   )
 

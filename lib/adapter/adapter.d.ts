@@ -16,6 +16,7 @@
  */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm';
 import type { SamplingConfig } from './sampling.ts';
+import type { DegenerationPolicy } from './degeneration.ts';
 import type { ProviderResolver } from './config.ts';
 import type { HeaderRule } from './headers.ts';
 import type { PromptSourceRegistry } from './prompt-source.ts';
@@ -36,6 +37,14 @@ export interface AdapterPolicy {
      * are injected straight into the wire body (the host has no field for them).
      */
     sampling: Record<string, SamplingConfig>;
+    /**
+     * The stream-degeneration guard: when a route falls into a repetition loop
+     * the dispatch aborts with `DEGENERATE` instead of streaming gibberish to
+     * the end of the token budget (see `degeneration.ts` for the measurements).
+     * Absent = `DEFAULT_DEGENERATION` (callers that predate the field keep the
+     * guard on, which is the safe direction).
+     */
+    degeneration?: DegenerationPolicy;
 }
 /** Minimal attachment-store face for resolving durable media bytes at runtime. */
 export interface AttachmentStoreLike {
@@ -77,4 +86,62 @@ export declare class OpenAiCompletionsAdapter {
      * @returns the chunk stream (text / reasoning / tool-call / usage / finish).
      */
     stream(input: GenerateOptions): AsyncIterable<StreamChunk>;
+    /**
+     * Escalation memory: how many repeat-penalty boosts one route currently
+     * carries, and until when. Bounded (two levels, ten minutes) so a route that
+     * keeps degenerating lands on the documented ceiling instead of climbing
+     * forever, and so the boost cannot outlive the condition it answers.
+     */
+    private readonly escalations;
+    /**
+     * The measured ladder (repetition 1.05→1.1, presence 0.3→0.6): the range the
+     * user asked for, with the second step reachable only after a second trip.
+     * Level 1 is deliberately the mild end — a heavy multiplicative penalty on a
+     * small quantized model mangles tool-call JSON, which trades one failure for
+     * another.
+     */
+    private static readonly ESCALATION_STEPS;
+    /** How long one boost stays in effect after the trip that earned it. */
+    private static readonly ESCALATION_TTL_MS;
+    /**
+     * Bump one route's escalation after a degeneration trip (capped at the last
+     * step) and restart its clock.
+     * @param route - `provider/model`.
+     */
+    private recordEscalation;
+    /**
+     * Drop one route's escalation — a healthy completion is the evidence that the
+     * route can produce sane output again.
+     * @param route - `provider/model`.
+     */
+    private clearEscalation;
+    /**
+     * The penalties a route currently earns from the guard, as camelCase config
+     * names so the face filter stays the single gate.
+     * @param route - `provider/model`.
+     * @returns the overrides, or an empty object when the route is healthy/expired.
+     */
+    private escalationOverrides;
+    /**
+     * Hold back the tail of the stream so a degenerate loop can be dropped
+     * *before* it reaches the transcript, then escalate the route's repeat
+     * penalties for the next attempt.
+     *
+     * The window is the only honest way to satisfy "retract what was already
+     * shown": the chunk protocol has no delete, and a consumer that has rendered
+     * a delta cannot unsee it. Delaying release by `holdChars` means a verdict
+     * (which cannot fire before `minChars`) lands while the first
+     * `minChars - holdChars` characters are still unsent, so at most a short
+     * prefix of sane text escapes. Nothing pathological is ever emitted, so
+     * nothing needs rewriting afterwards — rewriting model output would be a
+     * guess, and a guess is exactly what produced the gibberish.
+     *
+     * A trip throws `DEGENERATE` with the numbers that fired, and records the
+     * route so the next dispatch on it carries lighter repeat penalties (see
+     * {@link escalationFor}).
+     * @param source - the face's chunk stream.
+     * @param policy - the live degeneration policy.
+     * @param route - `provider/model`, for the failure message and the escalation key.
+     */
+    private guarded;
 }

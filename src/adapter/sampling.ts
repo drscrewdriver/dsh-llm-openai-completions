@@ -43,10 +43,25 @@ export interface SamplingConfig {
   topK?: number
   /** Wire `min_p` (vLLM extension); applies whenever configured. */
   minP?: number
+  /**
+   * Wire `repetition_penalty` (vLLM / llama.cpp / SGLang extension; the OpenAI
+   * API itself defines no such field). Multiplicative logit penalty: `> 1`
+   * suppresses tokens already present in the context. Applied whenever
+   * configured; the guard's escalation (see `degeneration.ts`) can raise it for
+   * a route that has recently degenerated.
+   */
+  repetitionPenalty?: number
+  /**
+   * Wire `presence_penalty` (OpenAI-compatible: vLLM, SGLang; llama.cpp's server
+   * ignores it). Additive penalty on tokens that already appeared. Not
+   * interchangeable with `repetitionPenalty`: different math, different
+   * backends.
+   */
+  presencePenalty?: number
 }
 
-/** The four configured knob names, in wire order. */
-export const SAMPLING_KEYS = ['temperature', 'topP', 'topK', 'minP'] as const
+/** The configured knob names, in wire order. */
+export const SAMPLING_KEYS = ['temperature', 'topP', 'topK', 'minP', 'repetitionPenalty', 'presencePenalty'] as const
 
 /** One configured knob name. */
 export type SamplingKey = typeof SAMPLING_KEYS[number]
@@ -57,16 +72,19 @@ const WIRE_NAME: Record<SamplingKey, string> = {
   topP: 'top_p',
   topK: 'top_k',
   minP: 'min_p',
+  repetitionPenalty: 'repetition_penalty',
+  presencePenalty: 'presence_penalty',
 }
 
 /**
- * Which knobs each face can honestly carry. The Responses API defines
- * neither `top_k` nor `min_p`; the Anthropic Messages API defines no `min_p`.
+ * Which knobs each face can honestly carry. The Responses API defines neither
+ * `top_k`, `min_p`, `repetition_penalty` nor `presence_penalty`; the Anthropic
+ * Messages API defines no `min_p`, `repetition_penalty` or `presence_penalty`.
  * Anything absent here is dropped from the body and named by
  * `droppedSamplingKeys`.
  */
 const FACE_KEYS: Record<FaceId, readonly SamplingKey[]> = {
-  'openai-completions': ['temperature', 'topP', 'topK', 'minP'],
+  'openai-completions': ['temperature', 'topP', 'topK', 'minP', 'repetitionPenalty', 'presencePenalty'],
   'anthropic-messages': ['temperature', 'topP', 'topK'],
   'openai-responses': ['temperature', 'topP'],
 }

@@ -41,9 +41,24 @@ export interface SamplingConfig {
     topK?: number;
     /** Wire `min_p` (vLLM extension); applies whenever configured. */
     minP?: number;
+    /**
+     * Wire `repetition_penalty` (vLLM / llama.cpp / SGLang extension; the OpenAI
+     * API itself defines no such field). Multiplicative logit penalty: `> 1`
+     * suppresses tokens already present in the context. Applied whenever
+     * configured; the guard's escalation (see `degeneration.ts`) can raise it for
+     * a route that has recently degenerated.
+     */
+    repetitionPenalty?: number;
+    /**
+     * Wire `presence_penalty` (OpenAI-compatible: vLLM, SGLang; llama.cpp's server
+     * ignores it). Additive penalty on tokens that already appeared. Not
+     * interchangeable with `repetitionPenalty`: different math, different
+     * backends.
+     */
+    presencePenalty?: number;
 }
-/** The four configured knob names, in wire order. */
-export declare const SAMPLING_KEYS: readonly ["temperature", "topP", "topK", "minP"];
+/** The configured knob names, in wire order. */
+export declare const SAMPLING_KEYS: readonly ["temperature", "topP", "topK", "minP", "repetitionPenalty", "presencePenalty"];
 /** One configured knob name. */
 export type SamplingKey = typeof SAMPLING_KEYS[number];
 /**
