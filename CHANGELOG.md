@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.23-rc.1 (2026-12-14)
+
+- 预发布：BDD 镜像 `bdd/adapter/headers.feature` 与本切片同 commit；正式版为同构建双发。
+
 ## 0.4.22 (2026-12-14)
 
 - B 切片：BDD 镜像 `bdd/adapter/face.feature` 对应 `src/adapter/face.ts`；本版无额外内容提交。
