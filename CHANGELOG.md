@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.26-rc.1 (2026-12-14)
+
+- 预发布：BDD 镜像 `bdd/adapter/pi-headers.feature` 与本切片同 commit；正式版为同构建双发。
+
 ## 0.4.25 (2026-12-14)
 
 - A 切片：BDD 镜像 `bdd/adapter/mask.feature` 对应 `src/adapter/mask.ts`；本版无额外内容提交。
