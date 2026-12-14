@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.18-rc.1 (2026-12-14)
+
+- 预发布：BDD 镜像 `bdd/adapter/adapter.feature` 与本切片同 commit；正式版为同构建双发。
+
 ## 0.4.17 — 2026-12-13
 
 - 依赖上界放开：engines.dsh 抬到 <0.4.0-0（宿主 0.3.0-rc.1 可直接装载）。
