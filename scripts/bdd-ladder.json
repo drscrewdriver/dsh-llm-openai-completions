@@ -101,8 +101,8 @@
       "rcVersion": "0.4.24-rc.1",
       "type": "C",
       "published": {
-        "rc": false,
-        "release": false
+        "rc": true,
+        "release": true
       }
     },
     {
