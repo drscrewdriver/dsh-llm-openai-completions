@@ -185,7 +185,7 @@
       "rcVersion": "0.4.31-rc.1",
       "type": "C",
       "published": {
-        "rc": false,
+        "rc": true,
         "release": false
       }
     },
