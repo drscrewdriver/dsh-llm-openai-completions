@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.31-rc.1 (2026-12-14)
+
+- 预发布：BDD 镜像 `bdd/adapter/sse.feature` 与本切片同 commit；正式版为同构建双发。
+
 ## 0.4.30 (2026-12-14)
 
 - B 切片：BDD 镜像 `bdd/adapter/serialize.feature` 对应 `src/adapter/serialize.ts`；本版无额外内容提交。
