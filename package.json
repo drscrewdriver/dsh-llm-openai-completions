@@ -47,7 +47,8 @@
     "INSTALL.ko.md",
     "locale",
     "README.pt.md",
-    "INSTALL.pt.md"
+    "INSTALL.pt.md",
+    "bdd"
   ],
   "engines": {
     "node": ">=22.19.0 || >=24.0.0",
