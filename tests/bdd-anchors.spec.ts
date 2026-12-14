@@ -16,11 +16,23 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const manifest = JSON.parse(readFileSync(join(ROOT, 'scripts', 'bdd-ladder.json'), 'utf8'));
-const slices = manifest.slices ?? [];
+type Slice = {
+  index: number;
+  src: string;
+  mirror: string;
+  version: string;
+  rcVersion: string;
+  type: string;
+  published?: { rc?: boolean; release?: boolean };
+};
 
-function walk(dir, out = []) {
+type Manifest = { totalSlices: number; rcSuffix: string; slices: Slice[] };
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const manifest = JSON.parse(readFileSync(join(ROOT, 'scripts', 'bdd-ladder.json'), 'utf8')) as Manifest;
+const slices: Slice[] = manifest.slices ?? [];
+
+function walk(dir: string, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, entry.name);
@@ -30,13 +42,13 @@ function walk(dir, out = []) {
   return out;
 }
 
-const rel = (p) => p.slice(ROOT.length + 1).split('\\').join('/');
-const mirrorFor = (src) => `bdd/${src.replace(/^src\//, '').replace(/\.tsx?$/, '')}.feature`;
+const rel = (p: string): string => p.slice(ROOT.length + 1).split('\\').join('/');
+const mirrorFor = (src: string): string => `bdd/${src.replace(/^src\//, '').replace(/\.tsx?$/, '')}.feature`;
 
 const srcFiles = walk(join(ROOT, 'src')).map(rel).sort();
 const manifestSrcs = slices.map((s) => s.src);
 
-function mirrorFiles(dir = join(ROOT, 'bdd'), out = []) {
+function mirrorFiles(dir: string = join(ROOT, 'bdd'), out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, entry.name);
@@ -56,9 +68,9 @@ describe('bdd-anchors', () => {
   });
 
   it('版本号严格递增、唯一，rc 号与正式号一一配对', () => {
-    const seen = new Set();
-    const parse = (v) => v.match(/^(\d+)\.(\d+)\.(\d+)$/);
-    let previous = null;
+    const seen = new Set<string>();
+    const parse = (v: string) => v.match(/^(\d+)\.(\d+)\.(\d+)$/);
+    let previous: number[] | null = null;
     for (const slice of slices) {
       const m = parse(slice.version);
       assert.ok(m, `切片 ${slice.index} 的版本号必须是 x.y.z：${slice.version}`);
@@ -81,7 +93,7 @@ describe('bdd-anchors', () => {
         existsSync(join(ROOT, slice.mirror)),
         `切片 ${slice.index}（${slice.version}）已发布但镜像缺失：${slice.mirror}`,
       );
-      assert.ok(slice.published.rc === true, `切片 ${slice.index} 正式已发但 rc 标记未回写`);
+      assert.ok(slice.published?.rc === true, `切片 ${slice.index} 正式已发但 rc 标记未回写`);
     }
   });
 
