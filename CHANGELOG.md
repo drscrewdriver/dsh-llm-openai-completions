@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.19-rc.1 (2026-12-14)
+
+- 预发布：BDD 镜像 `bdd/adapter/anthropic.feature` 与本切片同 commit；正式版为同构建双发。
+
 ## 0.4.18 (2026-12-14)
 
 - B 切片：BDD 镜像 `bdd/adapter/adapter.feature` 对应 `src/adapter/adapter.ts`；本版无额外内容提交。
