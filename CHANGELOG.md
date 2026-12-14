@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.35-rc.1 (2026-12-14)
+
+- 预发布：BDD 镜像 `bdd/settings-read.feature` 与本切片同 commit；正式版为同构建双发。
+
 ## 0.4.34 (2026-12-14)
 
 - B 切片：BDD 镜像 `bdd/index.feature` 对应 `src/index.ts`；本版无额外内容提交。
