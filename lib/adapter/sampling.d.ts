@@ -44,16 +44,17 @@ export interface SamplingConfig {
     /**
      * Wire `repetition_penalty` (vLLM / llama.cpp / SGLang extension; the OpenAI
      * API itself defines no such field). Multiplicative logit penalty: `> 1`
-     * suppresses tokens already present in the context. Applied whenever
-     * configured; the guard's escalation (see `degeneration.ts`) can raise it for
-     * a route that has recently degenerated.
+     * suppresses tokens already present in the context. This is the per-route
+     * baseline / floor: sent on every request, and the degeneration guard may
+     * only raise it above this value (never lower it back below the baseline).
      */
     repetitionPenalty?: number;
     /**
      * Wire `presence_penalty` (OpenAI-compatible: vLLM, SGLang; llama.cpp's server
      * ignores it). Additive penalty on tokens that already appeared. Not
      * interchangeable with `repetitionPenalty`: different math, different
-     * backends.
+     * backends. Like `repetitionPenalty`, this is a baseline / floor, not a
+     * one-shot initial value.
      */
     presencePenalty?: number;
 }
@@ -61,6 +62,48 @@ export interface SamplingConfig {
 export declare const SAMPLING_KEYS: readonly ["temperature", "topP", "topK", "minP", "repetitionPenalty", "presencePenalty"];
 /** One configured knob name. */
 export type SamplingKey = typeof SAMPLING_KEYS[number];
+/** Neutral repeat penalties: no penalty, and the floor when a key is unset. */
+export declare const REPEAT_PENALTY_NEUTRAL: {
+    readonly repetitionPenalty: 1;
+    readonly presencePenalty: 0;
+};
+/** One automatic escalation step, relative to the configured baseline. */
+export declare const REPEAT_PENALTY_STEP: {
+    readonly repetitionPenalty: 0.05;
+    readonly presencePenalty: 0.3;
+};
+/** Automatic escalation ceiling. A configured value above it is never lowered. */
+export declare const REPEAT_PENALTY_CAP: {
+    readonly repetitionPenalty: 1.1;
+    readonly presencePenalty: 0.6;
+};
+/** Number of automatic escalation levels before the guard stops climbing. */
+export declare const REPEAT_PENALTY_LEVELS = 2;
+/**
+ * The configured repeat-penalty baseline. A finite value at or above neutral
+ * is the user's floor; an unset or below-neutral value falls back to neutral
+ * for the wire math only — the configuration itself is never rewritten.
+ * @param sampling - this dispatch's resolved overrides.
+ * @returns both baseline values, with neutral defaults for unset keys.
+ */
+export declare function repeatPenaltyFloor(sampling: SamplingConfig | undefined): {
+    repetitionPenalty: number;
+    presencePenalty: number;
+};
+/**
+ * The effective sampling at automatic escalation `level`:
+ * `effective = max(base, min(cap, base + step * level))` for both repeat
+ * penalties. A configured value above the cap is kept as-is (the outer `max`),
+ * so automatic escalation can never lower the user's baseline.
+ *
+ * `level <= 0` returns the configured object unchanged — no boost and no
+ * extra keys are injected. At `level > 0` both penalty keys are present in
+ * the result: a key the user left unset participates at its neutral value.
+ * @param configured - this dispatch's resolved overrides (the baseline).
+ * @param level - automatic escalation level (0 = healthy, 1..REPEAT_PENALTY_LEVELS).
+ * @returns the effective overrides, or undefined when nothing is configured and level is 0.
+ */
+export declare function withRepeatPenaltyBoost(configured: SamplingConfig | undefined, level: number): SamplingConfig | undefined;
 /**
  * Resolve one dispatch's sampling overrides: the exact `provider/model` key
  * wins, then the provider-wide key, matching the `extraInputs` shape users

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-12-18)
+
+- feat(sampling): per-route `repetitionPenalty` (1–2) / `presencePenalty` (0–2) are now part of the config schema and act as the repeat-penalty baseline / floor. The degeneration guard only raises them above that baseline (two levels, step 0.05 / 0.3, cap 1.1 / 0.6), returns to the baseline after a healthy completion or TTL expiry, and reports effective values plus `unchanged at ceiling` honestly.
+
 ## 0.4.36 (2026-12-14)
 
 - B 切片：BDD 镜像 `bdd/video-tool.feature` 对应 `src/video-tool.ts`；本版无额外内容提交。

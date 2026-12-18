@@ -93,20 +93,13 @@ export declare class OpenAiCompletionsAdapter {
      * forever, and so the boost cannot outlive the condition it answers.
      */
     private readonly escalations;
-    /**
-     * The measured ladder (repetition 1.05→1.1, presence 0.3→0.6): the range the
-     * user asked for, with the second step reachable only after a second trip.
-     * Level 1 is deliberately the mild end — a heavy multiplicative penalty on a
-     * small quantized model mangles tool-call JSON, which trades one failure for
-     * another.
-     */
-    private static readonly ESCALATION_STEPS;
     /** How long one boost stays in effect after the trip that earned it. */
     private static readonly ESCALATION_TTL_MS;
     /**
-     * Bump one route's escalation after a degeneration trip (capped at the last
-     * step) and restart its clock.
+     * Bump one route's escalation after a degeneration trip (capped at
+     * REPEAT_PENALTY_LEVELS) and restart its clock.
      * @param route - `provider/model`.
+     * @returns the new, capped level.
      */
     private recordEscalation;
     /**
@@ -116,12 +109,11 @@ export declare class OpenAiCompletionsAdapter {
      */
     private clearEscalation;
     /**
-     * The penalties a route currently earns from the guard, as camelCase config
-     * names so the face filter stays the single gate.
+     * The route's current automatic escalation level, dropping an expired entry.
      * @param route - `provider/model`.
-     * @returns the overrides, or an empty object when the route is healthy/expired.
+     * @returns 0 when healthy/expired, otherwise the stored level.
      */
-    private escalationOverrides;
+    private escalationLevel;
     /**
      * Hold back the tail of the stream so a degenerate loop can be dropped
      * *before* it reaches the transcript, then escalate the route's repeat
@@ -142,6 +134,8 @@ export declare class OpenAiCompletionsAdapter {
      * @param source - the face's chunk stream.
      * @param policy - the live degeneration policy.
      * @param route - `provider/model`, for the failure message and the escalation key.
+     * @param configuredSampling - the route's configured baseline; the trip
+     *   message reports the effective values computed from it.
      */
     private guarded;
 }

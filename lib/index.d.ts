@@ -63,9 +63,14 @@ export interface Config {
      * default (vLLM's 1.0), which some quantized kernels sample
      * catastrophically from. `topP` / `topK` / `minP` have no host field, so
      * they apply whenever configured. `0` is a legal value for all four.
-     * `topK` is not sent on the `openai-responses` face and `minP` only on the
-     * `openai-completions` face (the other APIs do not define them).
-     * Example: `{ "local-35/Qwen4-35B-A3B": { temperature: 0, topP: 0.95, topK: 20 } }`.
+     * `repetitionPenalty` (1–2) and `presencePenalty` (0–2) are the per-route
+     * baseline / floor for the degeneration guard: sent on every request, and
+     * automatic escalation can only raise them. They are sent only on the
+     * `openai-completions` face. `topK` is not sent on the `openai-responses`
+     * face and `minP` only on the `openai-completions` face (the other APIs do
+     * not define them).
+     * Example: `{ "local-35/Qwen4-35B-A3B": { temperature: 0, topP: 0.95, topK: 20,
+     * repetitionPenalty: 1.05, presencePenalty: 0.3 } }`.
      */
     sampling: Record<string, SamplingConfig> | Volatile<Record<string, SamplingConfig>>;
     /**
@@ -110,11 +115,15 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
         topP?: number | null | undefined;
         topK?: number | null | undefined;
         minP?: number | null | undefined;
+        repetitionPenalty?: number | null | undefined;
+        presencePenalty?: number | null | undefined;
     } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
         temperature: z<number, number, "plain">;
         topP: z<number, number, "plain">;
         topK: z<number, number, "plain">;
         minP: z<number, number, "plain">;
+        repetitionPenalty: z<number, number, "plain">;
+        presencePenalty: z<number, number, "plain">;
     }>>, string>>, "volatile-defined">;
     /**
      * Stream-degeneration guard: a local route that falls into a repetition loop
@@ -166,11 +175,15 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
         topP?: number | null | undefined;
         topK?: number | null | undefined;
         minP?: number | null | undefined;
+        repetitionPenalty?: number | null | undefined;
+        presencePenalty?: number | null | undefined;
     } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
         temperature: z<number, number, "plain">;
         topP: z<number, number, "plain">;
         topK: z<number, number, "plain">;
         minP: z<number, number, "plain">;
+        repetitionPenalty: z<number, number, "plain">;
+        presencePenalty: z<number, number, "plain">;
     }>>, string>>, "volatile-defined">;
     /**
      * Stream-degeneration guard: a local route that falls into a repetition loop
