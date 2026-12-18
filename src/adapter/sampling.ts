@@ -46,16 +46,17 @@ export interface SamplingConfig {
   /**
    * Wire `repetition_penalty` (vLLM / llama.cpp / SGLang extension; the OpenAI
    * API itself defines no such field). Multiplicative logit penalty: `> 1`
-   * suppresses tokens already present in the context. Applied whenever
-   * configured; the guard's escalation (see `degeneration.ts`) can raise it for
-   * a route that has recently degenerated.
+   * suppresses tokens already present in the context. This is the per-route
+   * baseline / floor: sent on every request, and the degeneration guard may
+   * only raise it above this value (never lower it back below the baseline).
    */
   repetitionPenalty?: number
   /**
    * Wire `presence_penalty` (OpenAI-compatible: vLLM, SGLang; llama.cpp's server
    * ignores it). Additive penalty on tokens that already appeared. Not
    * interchangeable with `repetitionPenalty`: different math, different
-   * backends.
+   * backends. Like `repetitionPenalty`, this is a baseline / floor, not a
+   * one-shot initial value.
    */
   presencePenalty?: number
 }
@@ -65,6 +66,74 @@ export const SAMPLING_KEYS = ['temperature', 'topP', 'topK', 'minP', 'repetition
 
 /** One configured knob name. */
 export type SamplingKey = typeof SAMPLING_KEYS[number]
+
+/** Neutral repeat penalties: no penalty, and the floor when a key is unset. */
+export const REPEAT_PENALTY_NEUTRAL = { repetitionPenalty: 1, presencePenalty: 0 } as const
+
+/** One automatic escalation step, relative to the configured baseline. */
+export const REPEAT_PENALTY_STEP = { repetitionPenalty: 0.05, presencePenalty: 0.3 } as const
+
+/** Automatic escalation ceiling. A configured value above it is never lowered. */
+export const REPEAT_PENALTY_CAP = { repetitionPenalty: 1.1, presencePenalty: 0.6 } as const
+
+/** Number of automatic escalation levels before the guard stops climbing. */
+export const REPEAT_PENALTY_LEVELS = 2
+
+/** The two repeat-penalty knobs that take part in baseline + escalation math. */
+type RepeatPenaltyKey = 'repetitionPenalty' | 'presencePenalty'
+
+const REPEAT_PENALTY_KEYS: readonly RepeatPenaltyKey[] = ['repetitionPenalty', 'presencePenalty']
+
+/** A finite number or undefined — the only values that participate in the math. */
+function finiteOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/**
+ * The configured repeat-penalty baseline. A finite value at or above neutral
+ * is the user's floor; an unset or below-neutral value falls back to neutral
+ * for the wire math only — the configuration itself is never rewritten.
+ * @param sampling - this dispatch's resolved overrides.
+ * @returns both baseline values, with neutral defaults for unset keys.
+ */
+export function repeatPenaltyFloor(sampling: SamplingConfig | undefined): {
+  repetitionPenalty: number
+  presencePenalty: number
+} {
+  const repetitionPenalty = finiteOrUndefined(sampling?.repetitionPenalty)
+  const presencePenalty = finiteOrUndefined(sampling?.presencePenalty)
+  return {
+    repetitionPenalty: Math.max(repetitionPenalty ?? REPEAT_PENALTY_NEUTRAL.repetitionPenalty, REPEAT_PENALTY_NEUTRAL.repetitionPenalty),
+    presencePenalty: Math.max(presencePenalty ?? REPEAT_PENALTY_NEUTRAL.presencePenalty, REPEAT_PENALTY_NEUTRAL.presencePenalty),
+  }
+}
+
+/**
+ * The effective sampling at automatic escalation `level`:
+ * `effective = max(base, min(cap, base + step * level))` for both repeat
+ * penalties. A configured value above the cap is kept as-is (the outer `max`),
+ * so automatic escalation can never lower the user's baseline.
+ *
+ * `level <= 0` returns the configured object unchanged — no boost and no
+ * extra keys are injected. At `level > 0` both penalty keys are present in
+ * the result: a key the user left unset participates at its neutral value.
+ * @param configured - this dispatch's resolved overrides (the baseline).
+ * @param level - automatic escalation level (0 = healthy, 1..REPEAT_PENALTY_LEVELS).
+ * @returns the effective overrides, or undefined when nothing is configured and level is 0.
+ */
+export function withRepeatPenaltyBoost(
+  configured: SamplingConfig | undefined,
+  level: number,
+): SamplingConfig | undefined {
+  if (!(level > 0)) return configured
+  const base = repeatPenaltyFloor(configured)
+  const next: SamplingConfig = { ...configured }
+  for (const key of REPEAT_PENALTY_KEYS) {
+    const stepped = base[key] + REPEAT_PENALTY_STEP[key] * level
+    next[key] = Math.max(base[key], Math.min(REPEAT_PENALTY_CAP[key], stepped))
+  }
+  return next
+}
 
 /** Config name → wire spelling (snake_case) for each knob. */
 const WIRE_NAME: Record<SamplingKey, string> = {

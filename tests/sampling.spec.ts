@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  REPEAT_PENALTY_CAP,
+  REPEAT_PENALTY_LEVELS,
+  REPEAT_PENALTY_NEUTRAL,
+  REPEAT_PENALTY_STEP,
   droppedSamplingKeys,
+  repeatPenaltyFloor,
   resolveSampling,
   samplingFields,
+  withRepeatPenaltyBoost,
   withSampling,
 } from '../src/adapter/sampling.ts'
 import type { SamplingConfig } from '../src/adapter/sampling.ts'
@@ -139,5 +145,78 @@ describe('droppedSamplingKeys — honest reporting of face gaps', () => {
   it('reports nothing when nothing is configured', () => {
     expect(droppedSamplingKeys(undefined, 'openai-responses')).toEqual([])
     expect(droppedSamplingKeys({ topP: 0.5 }, 'openai-responses')).toEqual([])
+  })
+})
+
+describe('repeat-penalty baseline and escalation math', () => {
+  it('locks the documented neutral / step / cap / level constants', () => {
+    expect(REPEAT_PENALTY_NEUTRAL).toEqual({ repetitionPenalty: 1, presencePenalty: 0 })
+    expect(REPEAT_PENALTY_STEP).toEqual({ repetitionPenalty: 0.05, presencePenalty: 0.3 })
+    expect(REPEAT_PENALTY_CAP).toEqual({ repetitionPenalty: 1.1, presencePenalty: 0.6 })
+    expect(REPEAT_PENALTY_LEVELS).toBe(2)
+  })
+
+  it('treats an unset baseline as neutral without inventing a config', () => {
+    expect(repeatPenaltyFloor(undefined)).toEqual({ repetitionPenalty: 1, presencePenalty: 0 })
+    expect(repeatPenaltyFloor({})).toEqual({ repetitionPenalty: 1, presencePenalty: 0 })
+  })
+
+  it('keeps a configured baseline verbatim, including values above the automatic cap', () => {
+    expect(repeatPenaltyFloor({ repetitionPenalty: 1.05, presencePenalty: 0.3 }))
+      .toEqual({ repetitionPenalty: 1.05, presencePenalty: 0.3 })
+    expect(repeatPenaltyFloor({ repetitionPenalty: 1.2, presencePenalty: 0.8 }))
+      .toEqual({ repetitionPenalty: 1.2, presencePenalty: 0.8 })
+  })
+
+  it('clamps dirty below-neutral values to neutral for the wire math only', () => {
+    const dirty: SamplingConfig = { repetitionPenalty: 0.5, presencePenalty: -1 }
+    expect(repeatPenaltyFloor(dirty)).toEqual({ repetitionPenalty: 1, presencePenalty: 0 })
+    expect(dirty).toEqual({ repetitionPenalty: 0.5, presencePenalty: -1 })
+  })
+
+  it('returns the configured object unchanged at level 0 (no boost, no extra keys)', () => {
+    const configured: SamplingConfig = { temperature: 0.05, minP: 0.05 }
+    expect(withRepeatPenaltyBoost(configured, 0)).toBe(configured)
+    expect(withRepeatPenaltyBoost(undefined, 0)).toBeUndefined()
+    expect(withRepeatPenaltyBoost(configured, -1)).toBe(configured)
+  })
+
+  it('with no baseline walks 1.05/0.3 → 1.1/0.6 → capped at 1.1/0.6', () => {
+    expect(withRepeatPenaltyBoost(undefined, 1)).toEqual({ repetitionPenalty: 1.05, presencePenalty: 0.3 })
+    expect(withRepeatPenaltyBoost(undefined, 2)).toEqual({ repetitionPenalty: 1.1, presencePenalty: 0.6 })
+    expect(withRepeatPenaltyBoost(undefined, 3)).toEqual({ repetitionPenalty: 1.1, presencePenalty: 0.6 })
+  })
+
+  it('raises a configured 1.05/0.3 baseline to 1.1/0.6 on the first trip', () => {
+    expect(withRepeatPenaltyBoost({ repetitionPenalty: 1.05, presencePenalty: 0.3 }, 1))
+      .toEqual({ repetitionPenalty: 1.1, presencePenalty: 0.6 })
+    expect(withRepeatPenaltyBoost({ repetitionPenalty: 1.05, presencePenalty: 0.3 }, 2))
+      .toEqual({ repetitionPenalty: 1.1, presencePenalty: 0.6 })
+  })
+
+  it('never lowers a baseline above the automatic cap', () => {
+    expect(withRepeatPenaltyBoost({ repetitionPenalty: 1.2, presencePenalty: 0.8 }, 1))
+      .toEqual({ repetitionPenalty: 1.2, presencePenalty: 0.8 })
+    expect(withRepeatPenaltyBoost({ repetitionPenalty: 1.2, presencePenalty: 0.8 }, 2))
+      .toEqual({ repetitionPenalty: 1.2, presencePenalty: 0.8 })
+  })
+
+  it('lets an unset key participate at its neutral value when only one key is configured', () => {
+    expect(withRepeatPenaltyBoost({ repetitionPenalty: 1.05 }, 1))
+      .toEqual({ repetitionPenalty: 1.1, presencePenalty: 0.3 })
+    expect(withRepeatPenaltyBoost({ presencePenalty: 0.3 }, 1))
+      .toEqual({ repetitionPenalty: 1.05, presencePenalty: 0.6 })
+  })
+
+  it('preserves non-penalty knobs and never mutates the configured object', () => {
+    const configured: SamplingConfig = { temperature: 0.05, minP: 0.05, repetitionPenalty: 1.05, presencePenalty: 0.3 }
+    const boosted = withRepeatPenaltyBoost(configured, 1)
+    expect(boosted).toEqual({ temperature: 0.05, minP: 0.05, repetitionPenalty: 1.1, presencePenalty: 0.6 })
+    expect(configured).toEqual({ temperature: 0.05, minP: 0.05, repetitionPenalty: 1.05, presencePenalty: 0.3 })
+  })
+
+  it('treats a dirty below-neutral baseline as neutral before boosting', () => {
+    expect(withRepeatPenaltyBoost({ repetitionPenalty: 0.5, presencePenalty: -1 }, 1))
+      .toEqual({ repetitionPenalty: 1.05, presencePenalty: 0.3 })
   })
 })

@@ -96,6 +96,8 @@ llm-openai-completions:
       topP: 0.95
       topK: 20
       minP: 0.05
+      repetitionPenalty: 1.05    # 1–2；1.0 为中性
+      presencePenalty: 0.3       # 0–2；0.0 为中性
     local-35:                    # provider 级兜底（精确键优先）
       temperature: 0
 ```
@@ -105,21 +107,35 @@ llm-openai-completions:
 - 键形状为 `provider/model` → `provider` 兜底，与 `extraInputs` 完全一致。
 - `temperature` **只在调用方没给值时补**。调用方显式传了就尊重它（`0` 也算显式给值）；
   没配置的路由请求体零改动。
-- `topP` / `topK` / `minP` / `repetitionPenalty` / `presencePenalty` 宿主根本没有对应
-  字段，因此配置了即生效。`repetitionPenalty`（vLLM / llama.cpp / SGLang 扩展，`> 1` 压制
-  已在上下文中的 token）与 `presencePenalty`（OpenAI 兼容的加性惩罚）**不可互换**：数学不同、
-  后端支持也不同。两者都不属于 OpenAI 官方字段，只给文档里确实声明支持的后端配置。
-- 四个参数的值都是原样发送，`0` 同样是合法值、不会被真值判定吃掉。多数实现里 `0`
-  表示「关闭该截断」。
+- `topP` / `topK` / `minP` 宿主根本没有对应字段，因此配置了即生效。`0` 同样是合法值、
+  原样发送、不会被真值判定吃掉；多数实现里 `0` 表示「关闭该截断」。
+- `repetitionPenalty`（范围 1–2；vLLM / llama.cpp / SGLang 扩展，`> 1` 压制已在上下文中的
+  token）与 `presencePenalty`（范围 0–2；OpenAI 兼容的加性惩罚）是**按路由配置的重复惩罚
+  基线/下限**：配置后每个请求都发送，包括第一次健康请求。`1.0` / `0.0` 是中性（关闭）值；
+  留空则该键不发送。`repetitionPenalty: 0` 越界会被拒绝——请用 `1.0` 或留空。两者
+  **不可互换**：数学不同、后端支持也不同。两者都不属于 OpenAI 官方字段，只给文档里确实
+  声明支持的后端配置。
 - **face 能力优先于配置**：`topK` 在 `openai-responses` 面不发送，`minP` /
   `repetitionPenalty` / `presencePenalty` 只在 `openai-completions` 面发送（Anthropic
   Messages 与 Responses 两个 API 都不定义它们）。被丢弃的键会出现在插件 debug 日志
   `sampling resolved=… face=… keys=… dropped=…` 里——这是能力差异而非配置错误，
   所以同一张表可以跨 face 复用。
+- **配置的重复惩罚是下限，不是一次性的起始值**：自动升档只会在基线之上抬高——
+  `effective = max(base, min(cap, base + step × level))`。`base` 是你配置的值（未配置时取
+  中性值），`step` 为 `0.05 / 0.3`，`cap` 为 `1.1 / 0.6`，最多两档。配置值高于 cap（例如
+  `1.2 / 0.8`）时原样保留、绝不被拉低。只配一个键时，另一个键按中性值参与升档。
 - **退化升档是临时的、按路由生效的**：守卫在某条路由上判到退化后，该路由随后 10 分钟内的
-  请求会把 `repetitionPenalty` / `presencePenalty` 按守卫自己的档位抬高（覆盖你配置的值）；
-  该路由一次健康完成即清除升档。升档只存在适配器实例的内存里、按 `provider/model` 键控，
-  **从不写回配置**。
+  请求会带着升档后的 `repetitionPenalty` / `presencePenalty`；该路由一次健康完成即清除
+  升档，随后回到**配置的基线**（而不是回到「无惩罚」）。升档只存在适配器实例的内存里、
+  按 `provider/model` 键控，**从不写回配置**。失败文案会给出本次有效的
+  `repetition_penalty` / `presence_penalty` 与 `auto level`；已到上限或基线高于上限、
+  无法再升时明确写 `unchanged at ceiling`。
+
+对本次出问题的 `local-35/Qwen4-35B-A3B-NVFP4` 路由，建议从 `repetitionPenalty: 1.05`、
+`presencePenalty: 0.3` 起步（保留现有 `temperature: 0.05`、`minP: 0.05`）；第一次 trip 后
+自动升到 `1.1 / 0.6`。若 tool-call JSON 或推理质量出现退化，先降到 `1.02 / 0.1` 或只保留
+`repetitionPenalty: 1.05`，不要一上来超过 `1.1 / 0.6`。非 NVFP4 路由先留空；`presence_penalty`
+会被 llama.cpp server 忽略，请按实际后端选择。
 
 ### 已知坏端点：两组推荐配置
 

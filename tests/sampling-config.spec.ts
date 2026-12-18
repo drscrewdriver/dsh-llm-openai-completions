@@ -78,4 +78,38 @@ describe('sampling config schema', () => {
     const row = rows({ 'local-35/Qwen4-35B-A3B': { temperature: 0.7, topP: 0.95, topK: 20, minP: 0.05 } })['local-35/Qwen4-35B-A3B']
     expect(row).toEqual({ temperature: 0.7, topP: 0.95, topK: 20, minP: 0.05 })
   })
+
+  it('accepts and persists repetitionPenalty / presencePenalty', () => {
+    const row = rows({ 'local-35/Qwen4-35B-A3B': { repetitionPenalty: 1.05, presencePenalty: 0.3 } })['local-35/Qwen4-35B-A3B']
+    expect(row.repetitionPenalty).toBe(1.05)
+    expect(row.presencePenalty).toBe(0.3)
+  })
+
+  it('accepts the neutral penalty values 1.0 / 0.0', () => {
+    const row = rows({ a: { repetitionPenalty: 1, presencePenalty: 0 } }).a
+    expect(row.repetitionPenalty).toBe(1)
+    expect(row.presencePenalty).toBe(0)
+  })
+
+  it('accepts the inclusive penalty bounds', () => {
+    const row = rows({ a: { repetitionPenalty: 2, presencePenalty: 2 } }).a
+    expect(row.repetitionPenalty).toBe(2)
+    expect(row.presencePenalty).toBe(2)
+  })
+
+  it('rejects repetitionPenalty below 1', () => {
+    rejects({ a: { repetitionPenalty: 0.99 } }, /repetitionPenalty/)
+  })
+
+  it('rejects repetitionPenalty above 2', () => {
+    rejects({ a: { repetitionPenalty: 2.01 } }, /repetitionPenalty/)
+  })
+
+  it('rejects presencePenalty below 0', () => {
+    rejects({ a: { presencePenalty: -0.01 } }, /presencePenalty/)
+  })
+
+  it('rejects presencePenalty above 2', () => {
+    rejects({ a: { presencePenalty: 2.01 } }, /presencePenalty/)
+  })
 })

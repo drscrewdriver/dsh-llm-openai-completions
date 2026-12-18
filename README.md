@@ -98,6 +98,8 @@ llm-openai-completions:
       topP: 0.95
       topK: 20
       minP: 0.05
+      repetitionPenalty: 1.05    # 1–2; 1.0 = neutral
+      presencePenalty: 0.3       # 0–2; 0.0 = neutral
     local-35:                    # provider-wide fallback (exact key wins)
       temperature: 0
 ```
@@ -107,23 +109,42 @@ Semantics:
 - Keyed by `provider/model`, then `provider` — the same shape as `extraInputs`.
 - `temperature` fills in **only when the caller left it unset**. An explicit caller
   value, including `0`, always wins; routes you do not configure are untouched.
-- `topP` / `topK` / `minP` / `repetitionPenalty` / `presencePenalty` have no host
-  field at all, so they apply whenever configured. `repetitionPenalty` (vLLM / llama.cpp /
-  SGLang; `> 1` suppresses tokens already present) and `presencePenalty` (OpenAI-compatible
-  additive form) are **not interchangeable** — different math, different backends. Neither is
-  part of the OpenAI API itself; configure one only for a backend that documents it.
-- `0` is a legal value for every knob and is sent verbatim — no truthiness filtering.
-  In most implementations `0` means "disable this truncation".
+- `topP` / `topK` / `minP` have no host field at all, so they apply whenever configured.
+  `0` is a legal value for them and is sent verbatim — no truthiness filtering; in most
+  implementations `0` means "disable this truncation".
+- `repetitionPenalty` (range 1–2; vLLM / llama.cpp / SGLang; `> 1` suppresses tokens already
+  present) and `presencePenalty` (range 0–2; OpenAI-compatible additive form) are the
+  per-route **repeat-penalty baseline / floor**: sent on every request when configured,
+  including the first healthy one. `1.0` / `0.0` are the neutral ("off") values; leave a key
+  empty to send nothing. `repetitionPenalty: 0` is out of range and rejected — use `1.0` or
+  omit it. The two knobs are **not interchangeable** — different math, different backends.
+  Neither is part of the OpenAI API itself; configure one only for a backend that documents it.
 - Face capability wins over configuration: `topK` is not sent on `openai-responses`, and
   `minP` / `repetitionPenalty` / `presencePenalty` are sent only on `openai-completions`
   (the Anthropic Messages and Responses APIs define none of them). Dropped knobs show up in
   the plugin's debug log as `sampling resolved=… face=… keys=… dropped=…` — a capability
   gap, not a config error, so the same table stays reusable across faces.
-- **Degeneration escalation is transient and per route.** When the degeneration guard trips on
-  a route, that route's next requests carry `repetitionPenalty` / `presencePenalty` raised by
-  the guard's own steps (on top of, and overriding, your configured values) for 10 minutes, or
-  until a completion on that route finishes healthy. Escalation never persists to config: it is
-  in-memory state on the adapter instance, keyed by `provider/model`.
+- **The configured repeat penalties are a floor, not a one-shot initial value.** Automatic
+  escalation only raises them above that baseline:
+  `effective = max(base, min(cap, base + step × level))`, where `base` is your configured
+  value (neutral when unset), `step` is `0.05 / 0.3`, `cap` is `1.1 / 0.6`, and there are at
+  most two levels. A configured value above the cap (for example `1.2 / 0.8`) is kept as-is
+  and never pulled down. A key left unset participates at its neutral value when the other
+  one is boosted.
+- **Degeneration escalation is transient and per route.** When the guard trips on a route,
+  its next requests carry the escalated `repetitionPenalty` / `presencePenalty` for 10 minutes,
+  or until a completion on that route finishes healthy. After that they return to the
+  configured baseline (not to "no penalty"). Escalation never persists to config: it is
+  in-memory state on the adapter instance, keyed by `provider/model`. The failure message
+  reports the effective `repetition_penalty` / `presence_penalty`, the `auto level`, and says
+  `unchanged at ceiling` when no further raise is possible (at the cap or already above it).
+
+Suggested starting point for the observed `local-35/Qwen4-35B-A3B-NVFP4` route (keep the
+existing `temperature: 0.05`, `minP: 0.05`): `repetitionPenalty: 1.05`, `presencePenalty: 0.3`.
+The first trip then raises to `1.1 / 0.6`. If tool-call JSON or reasoning quality degrades,
+lower to `1.02 / 0.1` or keep only `repetitionPenalty: 1.05`; do not start above `1.1 / 0.6`.
+Leave other routes unset until they show the same loop; `presence_penalty` is ignored by
+llama.cpp server, so pick values per actual backend.
 
 ### Known-bad endpoints: two recipes
 

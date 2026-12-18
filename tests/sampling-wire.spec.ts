@@ -78,7 +78,7 @@ describe('sampling reaches the wire body', () => {
 
   it('sends no sampling keys at all when the table is empty', async () => {
     const body = await dispatchBody('openai-completions', {})
-    for (const key of ['temperature', 'top_p', 'top_k', 'min_p']) {
+    for (const key of ['temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty', 'presence_penalty']) {
       expect(key in body).toBe(false)
     }
   })
@@ -112,6 +112,16 @@ describe('sampling reaches the wire body', () => {
     const body = await dispatchBody('openai-completions', {
       'local-35': { repetitionPenalty: 1.05, presencePenalty: 0.3 },
     })
+    expect(body.repetition_penalty).toBe(1.05)
+    expect(body.presence_penalty).toBe(0.3)
+  })
+
+  it('sends the configured repeat-penalty baseline on the first healthy request (no trip needed)', async () => {
+    const body = await dispatchBody('openai-completions', {
+      'local-35/Qwen4-35B-A3B': { temperature: 0.05, minP: 0.05, repetitionPenalty: 1.05, presencePenalty: 0.3 },
+    })
+    expect(body.temperature).toBe(0.05)
+    expect(body.min_p).toBe(0.05)
     expect(body.repetition_penalty).toBe(1.05)
     expect(body.presence_penalty).toBe(0.3)
   })

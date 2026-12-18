@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { OpenAiCompletionsAdapter } from '../src/adapter/adapter.ts'
 import { PromptSourceRegistry } from '../src/adapter/prompt-source.ts'
+import { DEFAULT_DEGENERATION } from '../src/adapter/degeneration.ts'
+import type { DegenerationPolicy } from '../src/adapter/degeneration.ts'
+import type { SamplingConfig } from '../src/adapter/sampling.ts'
 
 /**
  * End-to-end proof of the two behaviors the guard promises beyond detection:
@@ -83,7 +86,10 @@ interface Harness {
   setRaw(body: string): void
 }
 
-function harness(): Harness {
+function harness(options: {
+  sampling?: Record<string, SamplingConfig>
+  degeneration?: DegenerationPolicy
+} = {}): Harness {
   const bodies: Array<Record<string, unknown>> = []
   let body = sse(['ok'])
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body?: string }) => {
@@ -95,7 +101,13 @@ function harness(): Harness {
     () => undefined,
     async () => 'test-key',
     new PromptSourceRegistry(),
-    () => ({ modalFallback: 'refuse', extraInputs: {}, headerRules: [], sampling: {} }),
+    () => ({
+      modalFallback: 'refuse',
+      extraInputs: {},
+      headerRules: [],
+      sampling: options.sampling ?? {},
+      degeneration: options.degeneration,
+    }),
   )
   return { adapter, bodies, setNext: (texts) => { body = sse(texts) }, setRaw: (raw) => { body = raw } }
 }
@@ -220,5 +232,174 @@ describe('degeneration guard at the dispatch boundary', () => {
     const body = h.bodies[0]
     expect('repetition_penalty' in body).toBe(false)
     expect('presence_penalty' in body).toBe(false)
+  })
+})
+
+describe('repeat penalties: configured baseline / floor + automatic escalation', () => {
+  const baseline: Record<string, SamplingConfig> = {
+    'local-35/Qwen4-35B-A3B': { repetitionPenalty: 1.05, presencePenalty: 0.3 },
+  }
+
+  it('sends the configured baseline first, boosts on a trip, and returns to the baseline after a healthy completion', async () => {
+    const h = harness({ sampling: baseline })
+    h.setNext(['healthy one'])
+    let result = await dispatch(h.adapter)
+    expect(result.error).toBeUndefined()
+    expect(h.bodies[0].repetition_penalty).toBe(1.05)
+    expect(h.bodies[0].presence_penalty).toBe(0.3)
+
+    h.setNext(degenerateChunks(4000))
+    result = await dispatch(h.adapter)
+    expect((result.error as LlmError).code).toBe('DEGENERATE')
+    const message = (result.error as Error).message
+    expect(message).toContain('auto level=1')
+    expect(message).toContain('repetition_penalty=1.1')
+    expect(message).toContain('presence_penalty=0.6')
+    expect(message).toContain('raised for the next attempt')
+
+    h.setNext(['healthy two'])
+    result = await dispatch(h.adapter)
+    expect(result.error).toBeUndefined()
+    expect(h.bodies[2].repetition_penalty).toBe(1.1)
+    expect(h.bodies[2].presence_penalty).toBe(0.6)
+
+    h.setNext(['healthy three'])
+    result = await dispatch(h.adapter)
+    expect(result.error).toBeUndefined()
+    expect(h.bodies[3].repetition_penalty).toBe(1.05)
+    expect(h.bodies[3].presence_penalty).toBe(0.3)
+  })
+
+  it('with no baseline climbs two levels, caps on the third trip, and reports the ceiling honestly', async () => {
+    const h = harness()
+    h.setNext(degenerateChunks(4000))
+    let result = await dispatch(h.adapter)
+    expect((result.error as LlmError).code).toBe('DEGENERATE')
+    expect((result.error as Error).message).toContain('auto level=1')
+    expect((result.error as Error).message).toContain('repetition_penalty=1.05')
+    expect((result.error as Error).message).toContain('presence_penalty=0.3')
+    expect((result.error as Error).message).toContain('raised for the next attempt')
+
+    h.setNext(degenerateChunks(4000))
+    result = await dispatch(h.adapter)
+    expect(h.bodies[1].repetition_penalty).toBe(1.05)
+    expect(h.bodies[1].presence_penalty).toBe(0.3)
+    expect((result.error as Error).message).toContain('auto level=2')
+    expect((result.error as Error).message).toContain('repetition_penalty=1.1')
+    expect((result.error as Error).message).toContain('presence_penalty=0.6')
+
+    h.setNext(degenerateChunks(4000))
+    result = await dispatch(h.adapter)
+    expect(h.bodies[2].repetition_penalty).toBe(1.1)
+    expect(h.bodies[2].presence_penalty).toBe(0.6)
+    const message = (result.error as Error).message
+    expect(message).toContain('auto level=2')
+    expect(message).toContain('repetition_penalty=1.1')
+    expect(message).toContain('presence_penalty=0.6')
+    expect(message).toContain('unchanged at ceiling')
+    expect(message).not.toContain('raised')
+  })
+
+  it('keeps a baseline above the automatic cap and never claims it was raised', async () => {
+    const h = harness({
+      sampling: { 'local-35': { repetitionPenalty: 1.2, presencePenalty: 0.8 } },
+    })
+    h.setNext(['healthy one'])
+    await dispatch(h.adapter)
+    expect(h.bodies[0].repetition_penalty).toBe(1.2)
+    expect(h.bodies[0].presence_penalty).toBe(0.8)
+
+    h.setNext(degenerateChunks(4000))
+    const result = await dispatch(h.adapter)
+    const message = (result.error as Error).message
+    expect(message).toContain('unchanged at ceiling')
+    expect(message).not.toContain('raised')
+    expect(message).toContain('auto level=1')
+    expect(message).toContain('repetition_penalty=1.2')
+    expect(message).toContain('presence_penalty=0.8')
+
+    h.setNext(['healthy two'])
+    await dispatch(h.adapter)
+    expect(h.bodies[2].repetition_penalty).toBe(1.2)
+    expect(h.bodies[2].presence_penalty).toBe(0.8)
+  })
+
+  it('returns to the configured baseline after the 10-minute TTL expires', async () => {
+    let now = 1_000_000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const h = harness({ sampling: baseline })
+      h.setNext(degenerateChunks(4000))
+      await dispatch(h.adapter)
+
+      // One millisecond before expiry the boost still applies, and the healthy
+      // completion clears it.
+      now += 10 * 60 * 1000 - 1
+      h.setNext(['healthy inside ttl'])
+      await dispatch(h.adapter)
+      expect(h.bodies[1].repetition_penalty).toBe(1.1)
+      expect(h.bodies[1].presence_penalty).toBe(0.6)
+
+      h.setNext(degenerateChunks(4000))
+      await dispatch(h.adapter)
+      now += 10 * 60 * 1000
+      h.setNext(['healthy after ttl'])
+      await dispatch(h.adapter)
+      expect(h.bodies[3].repetition_penalty).toBe(1.05)
+      expect(h.bodies[3].presence_penalty).toBe(0.3)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('computes the unset key from its neutral value when only one penalty is configured', async () => {
+    const h = harness({ sampling: { 'local-35': { repetitionPenalty: 1.05 } } })
+    h.setNext(['healthy one'])
+    await dispatch(h.adapter)
+    expect(h.bodies[0].repetition_penalty).toBe(1.05)
+    expect('presence_penalty' in h.bodies[0]).toBe(false)
+
+    h.setNext(degenerateChunks(4000))
+    await dispatch(h.adapter)
+    h.setNext(['healthy two'])
+    await dispatch(h.adapter)
+    expect(h.bodies[2].repetition_penalty).toBe(1.1)
+    expect(h.bodies[2].presence_penalty).toBe(0.3)
+
+    h.setNext(['healthy three'])
+    await dispatch(h.adapter)
+    expect(h.bodies[3].repetition_penalty).toBe(1.05)
+    expect('presence_penalty' in h.bodies[3]).toBe(false)
+
+    const other = harness({ sampling: { 'local-35': { presencePenalty: 0.3 } } })
+    other.setNext(['healthy one'])
+    await dispatch(other.adapter)
+    expect(other.bodies[0].presence_penalty).toBe(0.3)
+    expect('repetition_penalty' in other.bodies[0]).toBe(false)
+    other.setNext(degenerateChunks(4000))
+    await dispatch(other.adapter)
+    other.setNext(['healthy two'])
+    await dispatch(other.adapter)
+    expect(other.bodies[2].repetition_penalty).toBe(1.05)
+    expect(other.bodies[2].presence_penalty).toBe(0.6)
+  })
+
+  it('reports the oversize trigger together with the effective penalties and level', async () => {
+    const h = harness({
+      sampling: baseline,
+      degeneration: { ...DEFAULT_DEGENERATION, maxBlockChars: 1000, minChars: 800, holdChars: 800 },
+    })
+    const unique = Array.from({ length: 1200 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('')
+    const chunks: string[] = []
+    for (let i = 0; i < unique.length; i += 40) chunks.push(unique.slice(i, i + 40))
+    h.setNext(chunks)
+
+    const result = await dispatch(h.adapter)
+    expect((result.error as LlmError).code).toBe('DEGENERATE')
+    const message = (result.error as Error).message
+    expect(message).toContain('oversize')
+    expect(message).toContain('auto level=1')
+    expect(message).toContain('repetition_penalty=1.1')
+    expect(message).toContain('presence_penalty=0.6')
   })
 })

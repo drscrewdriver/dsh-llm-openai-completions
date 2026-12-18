@@ -23,7 +23,14 @@ import { serializeAnthropic, translateAnthropic } from './anthropic.ts'
 import { serializeResponses, translateResponses } from './responses.ts'
 import { rootFor } from './face.ts'
 import { maskUncarriableMedia, withExtraInputs } from './mask.ts'
-import { resolveSampling, samplingFields, withSampling } from './sampling.ts'
+import {
+  REPEAT_PENALTY_LEVELS,
+  repeatPenaltyFloor,
+  resolveSampling,
+  samplingFields,
+  withRepeatPenaltyBoost,
+  withSampling,
+} from './sampling.ts'
 import type { SamplingConfig } from './sampling.ts'
 import { DegenerationGuard, DEFAULT_DEGENERATION } from './degeneration.ts'
 import type { DegenerationPolicy } from './degeneration.ts'
@@ -215,6 +222,7 @@ export class OpenAiCompletionsAdapter {
     // own default); the other knobs ride the wire body further down.
     const configuredSampling = resolveSampling(policy.sampling, String(input.provider), String(input.model))
     working = withSampling(working, configuredSampling)
+    const routeKey = `${String(input.provider)}/${String(input.model)}`
     // Modality gate first: an undeclared attachment is refused before any
     // bytes are read or anything is sent (silent loss becomes a loud refusal).
     enforceModalities(working, capability, provider.face)
@@ -264,14 +272,14 @@ export class OpenAiCompletionsAdapter {
         }
     // Sampling knobs the host has no field for (top_p / top_k / min_p /
     // repetition_penalty / presence_penalty) go straight into the body,
-    // filtered to what this face actually defines. A route that recently
-    // degenerated carries the guard's escalated repeat penalties on top of
-    // whatever the operator configured (explicit config wins per knob).
-    const routeKey = `${String(input.provider)}/${String(input.model)}`
-    const samplingWire = samplingFields(
-      { ...this.escalationOverrides(routeKey), ...configuredSampling },
-      face,
-    )
+    // filtered to what this face actually defines. The configured repeat
+    // penalties are the baseline / floor: a route that recently degenerated
+    // carries the guard's effective level, which can only raise them.
+    const level = this.escalationLevel(routeKey)
+    const effectiveSampling = level > 0
+      ? withRepeatPenaltyBoost(configuredSampling, level)
+      : configuredSampling
+    const samplingWire = samplingFields(effectiveSampling, face)
     const degeneration = policy.degeneration ?? DEFAULT_DEGENERATION
     const body = face === 'anthropic-messages'
       ? serializeAnthropic(options, capability, media, samplingWire)
@@ -319,14 +327,14 @@ export class OpenAiCompletionsAdapter {
     }
 
     if (face === 'anthropic-messages') {
-      yield* this.guarded(translateAnthropic(parseSse(response.body)), degeneration, routeKey)
+      yield* this.guarded(translateAnthropic(parseSse(response.body)), degeneration, routeKey, configuredSampling)
       return
     }
     if (face === 'openai-responses') {
-      yield* this.guarded(translateResponses(parseSse(response.body)), degeneration, routeKey)
+      yield* this.guarded(translateResponses(parseSse(response.body)), degeneration, routeKey, configuredSampling)
       return
     }
-    yield* this.guarded(translate(parseSse(response.body)), degeneration, routeKey)
+    yield* this.guarded(translate(parseSse(response.body)), degeneration, routeKey, configuredSampling)
   }
 
   /**
@@ -337,30 +345,20 @@ export class OpenAiCompletionsAdapter {
    */
   private readonly escalations = new Map<string, { level: number; until: number }>()
 
-  /**
-   * The measured ladder (repetition 1.05→1.1, presence 0.3→0.6): the range the
-   * user asked for, with the second step reachable only after a second trip.
-   * Level 1 is deliberately the mild end — a heavy multiplicative penalty on a
-   * small quantized model mangles tool-call JSON, which trades one failure for
-   * another.
-   */
-  private static readonly ESCALATION_STEPS: readonly { repetitionPenalty: number; presencePenalty: number }[] = [
-    { repetitionPenalty: 1.05, presencePenalty: 0.3 },
-    { repetitionPenalty: 1.1, presencePenalty: 0.6 },
-  ]
-
   /** How long one boost stays in effect after the trip that earned it. */
   private static readonly ESCALATION_TTL_MS = 10 * 60 * 1000
 
   /**
-   * Bump one route's escalation after a degeneration trip (capped at the last
-   * step) and restart its clock.
+   * Bump one route's escalation after a degeneration trip (capped at
+   * REPEAT_PENALTY_LEVELS) and restart its clock.
    * @param route - `provider/model`.
+   * @returns the new, capped level.
    */
-  private recordEscalation(route: string): void {
+  private recordEscalation(route: string): number {
     const previous = this.escalations.get(route)
-    const level = Math.min((previous?.level ?? 0) + 1, OpenAiCompletionsAdapter.ESCALATION_STEPS.length)
+    const level = Math.min((previous?.level ?? 0) + 1, REPEAT_PENALTY_LEVELS)
     this.escalations.set(route, { level, until: Date.now() + OpenAiCompletionsAdapter.ESCALATION_TTL_MS })
+    return level
   }
 
   /**
@@ -373,19 +371,18 @@ export class OpenAiCompletionsAdapter {
   }
 
   /**
-   * The penalties a route currently earns from the guard, as camelCase config
-   * names so the face filter stays the single gate.
+   * The route's current automatic escalation level, dropping an expired entry.
    * @param route - `provider/model`.
-   * @returns the overrides, or an empty object when the route is healthy/expired.
+   * @returns 0 when healthy/expired, otherwise the stored level.
    */
-  private escalationOverrides(route: string): SamplingConfig {
+  private escalationLevel(route: string): number {
     const entry = this.escalations.get(route)
-    if (entry === undefined) return {}
+    if (entry === undefined) return 0
     if (Date.now() >= entry.until) {
       this.escalations.delete(route)
-      return {}
+      return 0
     }
-    return { ...OpenAiCompletionsAdapter.ESCALATION_STEPS[entry.level - 1] }
+    return entry.level
   }
 
   /**
@@ -408,11 +405,14 @@ export class OpenAiCompletionsAdapter {
    * @param source - the face's chunk stream.
    * @param policy - the live degeneration policy.
    * @param route - `provider/model`, for the failure message and the escalation key.
+   * @param configuredSampling - the route's configured baseline; the trip
+   *   message reports the effective values computed from it.
    */
   private async *guarded(
     source: AsyncIterable<StreamChunk>,
     policy: DegenerationPolicy,
     route: string,
+    configuredSampling: SamplingConfig | undefined,
   ): AsyncGenerator<StreamChunk> {
     if (!policy.enabled) {
       yield* source
@@ -433,12 +433,22 @@ export class OpenAiCompletionsAdapter {
         const evidence = guard.observe(delta.channel, delta.text)
         if (evidence !== undefined) {
           held.length = 0
-          this.recordEscalation(route)
+          const levelBefore = this.escalationLevel(route)
+          const before = repeatPenaltyFloor(
+            levelBefore > 0 ? withRepeatPenaltyBoost(configuredSampling, levelBefore) : configuredSampling,
+          )
+          const level = this.recordEscalation(route)
+          const after = repeatPenaltyFloor(withRepeatPenaltyBoost(configuredSampling, level))
+          const raised = after.repetitionPenalty > before.repetitionPenalty
+            || after.presencePenalty > before.presencePenalty
+          const penaltyNote = raised
+            ? `repeat penalties raised for the next attempt (auto level=${level}, repetition_penalty=${after.repetitionPenalty}, presence_penalty=${after.presencePenalty})`
+            : `repeat penalties unchanged at ceiling (auto level=${level}, repetition_penalty=${after.repetitionPenalty}, presence_penalty=${after.presencePenalty})`
           throw new LlmError(
             `${route} degenerated into a repetition loop: ${evidence.reason} in ${evidence.channel} `
             + `after ${evidence.chars} chars (zip=${evidence.zip.toFixed(3)}, repeat=${evidence.repeat.toFixed(3)}, `
             + `period=${evidence.period}, unitLines=${evidence.unitLines}); `
-            + `held back ${heldChars} chars of the tail, repeat penalties raised for the next attempt`,
+            + `held back ${heldChars} chars of the tail, ${penaltyNote}`,
             'DEGENERATE',
           )
         }
