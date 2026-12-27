@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1-rc.1 (2026-12-27)
+
+- **DSH 0.4.0 适配（rc 预发布）**：`engines.dsh` 与 `@deepseek-ai/dsh-*` peer 上界抬到 `<0.5.0-0`（0.5.1-rc.1 只改声明面）。
+
 ## 0.5.0 (2026-12-18)
 
 - feat(sampling): per-route `repetitionPenalty` (1–2) / `presencePenalty` (0–2) are now part of the config schema and act as the repeat-penalty baseline / floor. The degeneration guard only raises them above that baseline (two levels, step 0.05 / 0.3, cap 1.1 / 0.6), returns to the baseline after a healthy completion or TTL expiry, and reports effective values plus `unchanged at ceiling` honestly.

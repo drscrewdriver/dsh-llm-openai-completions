@@ -1,6 +1,6 @@
 {
   "name": "dsh-llm-openai-completions",
-  "version": "0.5.0",
+  "version": "0.5.1-rc.1",
   "description": "OpenAI-completions-compatible transport takeover for custom gateways (vLLM / LM Studio / self-hosted proxies): always role:\"system\", enable_thinking / chat_template_kwargs / reasoning_effort driven by the llm-pi-ai model config, a </think> split on the receive side, multimodal true-send (image/audio/video/PDF) with a modality gate, and an llmOpenaiCompletions prompt-source seam — no pi-ai behavior guessing.",
   "type": "module",
   "repository": {
@@ -52,7 +52,7 @@
   ],
   "engines": {
     "node": ">=22.19.0 || >=24.0.0",
-    "dsh": ">=0.1.0-rc.2 <0.4.0-0"
+    "dsh": ">=0.1.0-rc.2 <0.5.0-0"
   },
   "dsh": {
     "bundle": {
@@ -61,9 +61,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
-    "@deepseek-ai/dsh-credentials": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-launch-environment": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-llm": ">=0.1.0-rc.2 <0.4.0-0"
+    "@deepseek-ai/dsh-credentials": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-launch-environment": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.1.0-rc.2 <0.5.0-0"
   },
   "dependencies": {
     "@deepseek-ai/cosmokit": "~1.8.5",
